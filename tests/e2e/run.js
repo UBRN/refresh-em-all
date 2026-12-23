@@ -374,7 +374,7 @@ async function openToolbarPopup(harness) {
   const controlTarget = harness.controlPage.target();
   await worker.evaluate('chrome.action.openPopup()');
   const popupTarget = await harness.browser.waitForTarget(
-    target => target !== controlTarget && target.url().endsWith('/popup.html'),
+    target => target.type() === 'page' && target !== controlTarget && target.url().endsWith('/popup.html'),
     { timeout: 15000 }
   );
   return harness.attachPage(await popupTarget.asPage(), 'toolbar-popup');
