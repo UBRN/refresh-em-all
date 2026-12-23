@@ -1,14 +1,15 @@
 # Chrome Web Store Listing Proposal
 
 This document contains proposed submission text and a code-backed declaration
-audit for Refresh Em All v2.7.0. It does not authorize publication.
+audit for Refresh Em All v2.7.2. It does not authorize publication.
 
 v2.7.0 is named by the words people search for: "Refresh Em All: Reload All
 Tabs", with a summary that starts with "Reload all tabs". The popup header keeps
 the short name. The ready screen says how many tabs and windows a run covers,
 and both refresh buttons wait while the browser reports no network. Sleeping
-tabs go back to sleep once reloaded. With page reading allowed, a run over every
-tab leaves a tab with typed, unsent text alone. The ready screen offers to retry
+tabs go back to sleep once reloaded; since v2.7.2 those viewed in the last 24
+hours stay awake. With page
+reading allowed, a run over every tab leaves a tab with typed, unsent text alone. The ready screen offers to retry
 the last run's failed tabs. Runs above 50 tabs keep the pace of smaller ones.
 The popup's copy promises kept videos only while page reading is allowed, and
 names the warning Chrome shows before granting it. Incognito runs leave nothing
@@ -52,11 +53,11 @@ where you left them. This includes playback position, play or pause, mute,
 volume, and playback rate. Restoration is best effort and depends on the page,
 its media player, and Chrome's autoplay rules. Sleeping tabs reload without
 coming to the foreground, but their unloaded media cannot be checked first.
-Once reloaded, they go back to sleep, so a large session does not stay in
-memory.
+Once reloaded, those you have not viewed in the last 24 hours go back to
+sleep, so old tabs do not stay in memory.
 
 With page reading allowed, Refresh Em All also asks each page whether a text
-box holds text you typed and have not sent. A run over every tab leaves that
+box, other than its search box, holds text you typed and have not sent. A run over every tab leaves that
 tab alone and says so, so a reload does not wipe your draft. The page answers
 only yes or no; the text is not read out, stored, or sent.
 
@@ -165,10 +166,11 @@ bıraktığınız yerde tutmaya çalışır. Buna oynatma konumu, oynatma veya d
 sessize alma, ses düzeyi ve oynatma hızı dahildir. Bu geri yükleme için elinden
 geleni yapar; sonuç sayfaya, medya oynatıcısına ve Chrome'un otomatik oynatma
 kurallarına bağlıdır. Uyuyan sekmeler öne getirilmeden yeniden yüklenir, ancak
-henüz yüklenmemiş medyaları önceden denetlenemez. Yenilendikten sonra yeniden
-uyurlar, böylece büyük bir oturum bellekte kalmaz.
+henüz yüklenmemiş medyaları önceden denetlenemez. Son 24 saatte
+bakmadıklarınız yenilendikten sonra yeniden uyur, böylece eski sekmeler bellekte
+kalmaz.
 
-Sayfa okumaya izin verildiğinde Refresh Em All her sayfaya, bir yazı kutusunda
+Sayfa okumaya izin verildiğinde Refresh Em All her sayfaya, arama kutusu dışındaki bir yazı kutusunda
 yazıp henüz göndermediğiniz bir metin olup olmadığını da sorar. Tüm sekmeleri
 yenilerken o sekmeye dokunmaz ve bunu söyler; böylece yenileme taslağınızı
 silmez. Sayfa yalnızca evet ya da hayır der; metin okunmaz, saklanmaz ve
@@ -544,18 +546,17 @@ The listing assets and their reproducible sources live under
 `docs/chrome-web-store/assets/`. They are documentation-only Store inputs and
 are not included in the extension package.
 
-The icon record below is verified against the v2.7.1 submission package
+The icon record below is verified against the v2.7.2 submission package
 itself: asset validation reads `icons.128` out of that ZIP and audits the file
-it names. The ten screenshots were captured for v2.7.0 and are kept for v2.7.1:
-2.7.1 fixes edge cases (retries, measured bytes, typed-text detection, media
-restore, wording at unit boundaries) and changes none of the five captured
-states. The submission artifact was built from this working tree and recorded
-as follows:
+it names. The ten screenshots were captured for v2.7.0 and are kept for v2.7.2:
+2.7.1 and 2.7.2 fix edge cases (retries, typed-text detection, how long sleeping
+tabs stay awake) and change none of the five captured states. The submission
+artifact was built from this working tree and recorded as follows:
 
-- **ZIP filename:** `refresh-em-all-v2.7.1.zip`
-- **Byte size:** 196610 bytes
+- **ZIP filename:** `refresh-em-all-v2.7.2.zip`
+- **Byte size:** 198432 bytes
 - **SHA-256:**
-  `8cec8414286a198afeebe0612bf82892325cd8fd90b1d855c02dcaed34d534cf`
+  `1f18d22ac08c1975b7fc5bba11487f58a0b9a9dd44d9c53eb74b84c4a5f05f7d`
 - All ten 1280×800 screenshots were captured from the v2.7.0 package, after the
   capture script verified its hash and reported version.
   - English: `assets/screenshots/*.png` (5 files)
@@ -598,11 +599,11 @@ them. Dashboard-only items live in
       approval is still required.
 - [x] Generate the required 440×280 PNG promotional image from its repository
       SVG source. Human visual approval is still required.
-- [x] Validate the 128×128 icon in the actual v2.7.0 package (unchanged in v2.7.1) against current
+- [x] Validate the 128×128 icon in the actual v2.7.0 package (unchanged in v2.7.2) against current
       Store guidance: 96×96 px artwork inside a transparent 16 px margin.
       The audit is written to `test-results/chrome-web-store/icon-audit.json`;
       human visual approval is still required.
-- [ ] Confirm the actual v2.7.1 package contains both locale catalogs and
+- [ ] Confirm the actual v2.7.2 package contains both locale catalogs and
       nothing undeclared. The packaging allowlist fails closed on an undeclared
       locale, a stray file inside `_locales/`, or a missing default-locale
       catalog.
@@ -621,7 +622,7 @@ them. Dashboard-only items live in
       finishes reloading, the interface is localized with Chrome's built-in
       `chrome.i18n` using packaged static catalogs, and no remote code or
       external reporting endpoint exists.
-- [ ] The v2.7.1 package has been built and verified (filename, byte size, and
+- [ ] The v2.7.2 package has been built and verified (filename, byte size, and
       SHA-256 recorded above under Visual assets). Before upload, confirm the
       SHA-256 of the exact file being uploaded matches that recorded hash.
 - [ ] Work through [`dashboard-checklist.md`](dashboard-checklist.md) in full.
