@@ -207,16 +207,32 @@ const TEST_CASES = [
     name: 'leaves a tab with unsaved text alone and puts a sleeping tab back to sleep',
     run: async (harness, testName) => {
       const draft = harness.attachPage(await harness.browser.newPage(), 'unsaved-draft');
+      const wizard = harness.attachPage(await harness.browser.newPage(), 'unsaved-hidden-step');
+      const mailbox = harness.attachPage(await harness.browser.newPage(), 'script-filled-fields');
       const sleeper = harness.attachPage(await harness.browser.newPage(), 'sleeping-tab');
       const popup = harness.attachPage(await harness.browser.newPage(), 'unsaved-popup');
 
       try {
         await Promise.all([
           draft.goto(`${harness.baseUrl}/a`),
+          wizard.goto(`${harness.baseUrl}/wizard`),
+          mailbox.goto(`${harness.baseUrl}/mailbox`),
           sleeper.goto(`${harness.baseUrl}/b`)
         ]);
         await draft.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<textarea id="draft"></textarea>'));
         await draft.type('#draft', 'half typed');
+        // Typed text counts even after the page hides the step it was typed in.
+        await wizard.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="step"><input id="name"></div>'));
+        await wizard.type('#name', 'half typed');
+        await wizard.evaluate(() => { document.querySelector('#step').style.display = 'none'; });
+        // Gmail fills a hidden text field and its search box itself when the folder changes.
+        await mailbox.evaluate(() => {
+          document.body.insertAdjacentHTML('beforeend',
+            '<input id="hist" style="display: none"><input id="state" style="visibility: hidden"><form role="search"><input id="q"></form>');
+          document.querySelector('#hist').value = 'inbox';
+          document.querySelector('#state').value = 'inbox';
+          document.querySelector('#q').value = 'in:sent';
+        });
         await popup.goto(`chrome-extension://${harness.extensionId}/popup.html`);
         const sleeperId = await popup.evaluate(async url => {
           const [tab] = await chrome.tabs.query({ url });
@@ -224,14 +240,28 @@ const TEST_CASES = [
           return tab.id;
         }, `${harness.baseUrl}/b`);
 
+        await popup.evaluate(() => {
+          chrome.runtime.onMessage.addListener(message => {
+            if (message.action === 'refreshComplete') window.runDetails = message.details;
+          });
+        });
         await clickRefreshAll(popup);
         await popup.waitForFunction(() => document.body.dataset.state === 'done', { timeout: 15000 });
+        const details = await popup.evaluate(() => window.runDetails);
+        // The draft and the wizard are left alone; the mailbox and the sleeper reload.
+        if (details.unsavedCount !== 2 || details.successfulTabs !== 2) {
+          throw new Error(`Unexpected run: ${JSON.stringify(details)}`);
+        }
         const doneSub = await popup.$eval('#doneSub', element => element.textContent);
         const expected = await popup.evaluate(() => chrome.i18n.getMessage('doneSubUnsaved'));
         if (doneSub !== expected) throw new Error(`Unexpected result line: ${doneSub}`);
 
         const [loads, text] = await draft.evaluate(() => [Number(sessionStorage.refreshAuditLoads), document.querySelector('#draft').value]);
         if (loads !== 1 || text !== 'half typed') throw new Error(`The draft tab reloaded: ${loads} loads, text "${text}"`);
+
+        const [wizardLoads, name] = await wizard.evaluate(() => [Number(sessionStorage.refreshAuditLoads), document.querySelector('#name')?.value]);
+        if (wizardLoads !== 1 || name !== 'half typed') throw new Error(`The tab with a hidden typed step reloaded: ${wizardLoads} loads, text "${name}"`);
+        await mailbox.waitForFunction(() => Number(sessionStorage.refreshAuditLoads) === 2, { timeout: 5000 });
 
         // Woken to reload, then asleep again once its fresh files are in.
         await popup.waitForFunction(async id => {
@@ -246,7 +276,7 @@ const TEST_CASES = [
         await captureEssentialFailure(harness, testName, error, popup, [draft]);
         throw error;
       } finally {
-        await Promise.all([draft.close(), sleeper.close(), popup.close()].map(closing => closing.catch(() => {})));
+        await Promise.all([draft, wizard, mailbox, sleeper, popup].map(page => page.close()).map(closing => closing.catch(() => {})));
       }
     }
   },

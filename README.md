@@ -18,7 +18,7 @@ With one click, you can:
 - Reload your tabs without opening each one
 - Keep videos and audio where you left them, on a best-effort basis
 - Reload sleeping tabs without bringing them to the front, then let them sleep again
-- Leave tabs where you have typed unsent text alone
+- Leave tabs where you have typed unsent text alone (a page's search box does not count)
 - Retry only the tabs that failed last time
 - See which reloads Chrome accepted, which failed, and which were skipped
 - Cancel while a reload is running

@@ -213,7 +213,13 @@ describe('Background refresh worker', () => {
   test.each([
     ['<textarea></textarea>', 'typed', true],
     ['<input>', 'typed', true],
-    ['<input type="search">', 'typed', true],
+    ['<input type="search">', 'typed', false],
+    ['<form role="search"><input></form>', 'in:sent', false],
+    ['<search><input></search>', 'in:sent', false],
+    ['<input role="searchbox">', 'query', false],
+    ['<input name="hist_state" style="display: none">', 'inbox', false],
+    ['<textarea style="display: none"></textarea>', 'mirrored draft', true],
+    ['<input style="display: none" readonly>', 'typed', true],
     ['<input value="kept">', 'kept', false],
     ['<input type="checkbox">', 'on', false],
     ['<input type="hidden">', 'token', false],
@@ -226,9 +232,41 @@ describe('Background refresh worker', () => {
     const injectedFunction = await injectedCapture();
 
     document.body.innerHTML = markup;
-    document.body.firstElementChild.value = value;
+    document.querySelector('input, textarea').value = value;
     try {
       expect(injectedFunction().unsavedText).toBe(expected);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test.each([
+    ['another field', '<input name="q"><input name="edited" type="email">', true],
+    ['the first of two fields', '<input name="edited"><input name="alert">', true],
+    ['a lone email field', '<input name="edited" type="email">', true],
+    ['a field before a marked search box', '<input name="edited"><input type="search">', true],
+    ['a field after a hidden search box', '<input name="q" style="display: none"><input name="edited">', true],
+    ['the only text field, after a checkbox', '<input type="checkbox"><input name="edited">', false]
+  ])('in a search form, typed text in %s counts: %s', async (_, fields, expected) => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = `<form role="search">${fields}</form>`;
+    document.querySelector('[name="edited"]').value = 'value';
+    try {
+      expect(injectedFunction().unsavedText).toBe(expected);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('the capture counts hidden inputs where Chrome cannot tell whether the user edited them', async () => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = '<input style="display: none">';
+    document.querySelector('input').value = 'typed';
+    CSS.supports.mockReturnValueOnce(false);
+    try {
+      expect(injectedFunction().unsavedText).toBe(true);
     } finally {
       document.body.innerHTML = '';
     }

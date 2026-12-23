@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **215 tests across 6 suites**
+- Jest unit/integration/contract suite: **228 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -89,6 +89,7 @@ npm run e2e:reliability:large
 - Puts a sleeping tab back to sleep only after the reload that woke it, so a tab the user opened during a retry stays awake
 - Paces reloads 75 ms apart within a batch and 250 ms between batches, and finishes with the last tab
 - Shows the processed percentage on the toolbar badge during a run
+- Ignores a search box and hidden inputs the page filled in itself when it looks for typed text, but counts the other fields of a search form, hidden textareas, and hidden inputs where Chrome cannot tell who filled them
 - Detects typed text in fields of an unknown type, ignores the value attribute's stripped spaces and line breaks, and still answers when the page refuses to store media state
 
 ### Popup
@@ -194,8 +195,9 @@ active tab. Together the harnesses verify:
    single-tab history entry and shows a tick on the toolbar badge.
 6. "Refresh All Tabs" in the toolbar popup reloads the tab under the popup last and shows a
    tick on the toolbar badge. Chrome closes the popup when that tab reloads.
-7. A tab with typed, unsent text is left alone and counted as skipped, and a sleeping tab goes
-   back to sleep after its reload.
+7. A tab with typed, unsent text is left alone and counted as skipped, also when the page has
+   since hidden the field. A tab whose hidden field and search box the page filled in itself
+   reloads. A sleeping tab goes back to sleep after its reload.
 8. The settings view accurately states that telemetry is disabled.
 9. Refresh history renders safely.
 10. Eight tabs across two windows reload once while paused and playing media state is preserved.

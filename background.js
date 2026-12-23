@@ -946,19 +946,39 @@ function dayKey(date = new Date()) {
 // Function to preserve media state before refresh
 function preserveMediaState() {
     try {
-        // Text typed into a field and not yet sent. Fields a script filled in
-        // without the user also count; contenteditable editors and iframes are
-        // not checked. field.type reads an unknown type attribute as text.
-        const textTypes = ['textarea', 'text', 'search', 'email', 'url', 'tel', 'number', 'password'];
+        // Text typed into a field and not yet sent. A visible field a script filled in
+        // also counts; contenteditable editors and iframes are not checked. field.type
+        // reads an unknown type attribute as text.
+        const textTypes = ['textarea', 'text', 'email', 'url', 'tel', 'number', 'password'];
+        const isTextField = field => textTypes.includes(field.type) && !field.disabled;
+        // Pages write the current query or folder into their search box, as Gmail and
+        // YouTube do. It is either marked as one or the only text field of a search
+        // form, of plain text type; in a form with several, all of them count.
+        const isSearchBox = field => {
+            if (field.getAttribute('role') === 'searchbox') return true;
+            const form = field.closest('[role="search"], search');
+            return Boolean(form) && field.type === 'text'
+                && !form.querySelector('[type="search"], [role="searchbox"]')
+                && [...form.querySelectorAll('input, textarea')].filter(isTextField).length === 1;
+        };
+        // Pages also keep their own state in hidden inputs. Chrome tells those from
+        // inputs the user edited, except before version 119 and in inputs it does not
+        // validate; there, and in a hidden textarea an editor may mirror, the text counts.
+        const isPageState = field => field.type !== 'textarea'
+            && !field.checkVisibility({ checkVisibilityCSS: true })
+            && field.willValidate
+            && CSS.supports('selector(:user-valid)')
+            && !field.matches(':is(:user-valid, :user-invalid)');
         // The browser strips line breaks, and for some types outer spaces, from the
         // value it loads, so both sides compare without them.
         const clean = text => text.replace(/[\r\n]/g, '').trim();
         const unsavedText = [...document.querySelectorAll('textarea, input')].some(field => {
             const value = clean(field.value);
-            return textTypes.includes(field.type)
-                && !field.disabled
+            return isTextField(field)
                 && value !== ''
-                && value !== clean(field.defaultValue);
+                && value !== clean(field.defaultValue)
+                && !isSearchBox(field)
+                && !isPageState(field);
         });
 
         let staleBytes = 0;

@@ -40,7 +40,7 @@ this feature.
 
 The same check asks the page whether a text area or text-like input field holds
 typed text that differs from the value the page loaded with, so a reload does
-not wipe it. The comparison runs inside the page and returns only yes or no; the
+not wipe it. A page's search box does not count. The comparison runs inside the page and returns only yes or no; the
 text itself is not read out, stored, or sent.
 
 The same pre-reload check also reads three size fields from the page's Resource

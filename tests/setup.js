@@ -5,6 +5,14 @@ const path = require('path');
 // Make chrome global
 global.chrome = chrome;
 
+// jsdom has no layout; an inline display: none is the only hiding the tests use.
+if (typeof Element !== 'undefined') {
+  Element.prototype.checkVisibility = function checkVisibility() {
+    return !this.closest('[style*="display: none"]');
+  };
+  global.CSS = { supports: jest.fn(() => true) };
+}
+
 const localeRoot = path.join(__dirname, '..', '_locales');
 const catalogCache = new Map();
 
