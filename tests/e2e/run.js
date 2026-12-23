@@ -204,7 +204,7 @@ const TEST_CASES = [
     }
   },
   {
-    name: 'leaves a tab with unsaved text alone and puts a sleeping tab back to sleep',
+    name: 'leaves a tab with unsaved text alone and keeps a recently viewed sleeping tab awake',
     run: async (harness, testName) => {
       const draft = harness.attachPage(await harness.browser.newPage(), 'unsaved-draft');
       const wizard = harness.attachPage(await harness.browser.newPage(), 'unsaved-hidden-step');
@@ -263,11 +263,11 @@ const TEST_CASES = [
         if (wizardLoads !== 1 || name !== 'half typed') throw new Error(`The tab with a hidden typed step reloaded: ${wizardLoads} loads, text "${name}"`);
         await mailbox.waitForFunction(() => Number(sessionStorage.refreshAuditLoads) === 2, { timeout: 5000 });
 
-        // Woken to reload, then asleep again once its fresh files are in.
-        await popup.waitForFunction(async id => {
-          const tab = await chrome.tabs.get(id);
-          return tab.discarded === true;
-        }, { timeout: 15000 }, sleeperId);
+        // Woken to reload, and still awake after it loaded: it was viewed moments ago.
+        await popup.waitForFunction(async id => (await chrome.tabs.get(id)).status === 'complete', { timeout: 15000 }, sleeperId);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const asleep = await popup.evaluate(async id => (await chrome.tabs.get(id)).discarded, sleeperId);
+        if (asleep) throw new Error('The recently viewed tab went back to sleep');
         const latest = await popup.evaluate(async () => (await chrome.storage.local.get(['refreshHistory'])).refreshHistory?.[0]);
         if (!latest || latest.skippedCount < 1 || latest.successfulTabs < 1) {
           throw new Error(`Unexpected history entry: ${JSON.stringify(latest)}`);

@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **228 tests across 6 suites**
+- Jest unit/integration/contract suite: **229 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -79,7 +79,7 @@ npm run e2e:reliability:large
 - Reloads a tab without media capture when the page does not answer within three seconds, and ignores the late answer
 - Records a tab whose reload never answers as timed out and moves on
 - Leaves a tab with unsaved text alone in a run over every tab, but not in a single-tab run
-- Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime, and holds the next batch while 12 woken tabs are still loading
+- Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime or viewed it in the last 24 hours, and holds the next batch while 12 woken tabs are still loading
 - Retries only the tabs listed in `tabIds`, and keeps the failed tab ids in session storage, not in history
 - Stores only tab ids in the run state it writes after every tab
 - Records a stopped run as cancelled when a cancel from a popup of its window kind arrives while the worker wakes
@@ -197,7 +197,7 @@ active tab. Together the harnesses verify:
    tick on the toolbar badge. Chrome closes the popup when that tab reloads.
 7. A tab with typed, unsent text is left alone and counted as skipped, also when the page has
    since hidden the field. A tab whose hidden field and search box the page filled in itself
-   reloads. A sleeping tab goes back to sleep after its reload.
+   reloads. A recently viewed sleeping tab reloads and stays awake.
 8. The settings view accurately states that telemetry is disabled.
 9. Refresh history renders safely.
 10. Eight tabs across two windows reload once while paused and playing media state is preserved.

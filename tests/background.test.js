@@ -581,11 +581,41 @@ describe('Background refresh worker', () => {
     expect(chrome.tabs.discard.mock.calls.map(([tabId]) => tabId)).toEqual([80]);
   });
 
-  test('a sleeping tab that never finishes loading goes back to sleep after the tab time limit', async () => {
+  test('a sleeping tab viewed in the last 24 hours stays awake once reloaded, an older one sleeps again', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const viewedAt = { 83: Date.now() - 23 * HOUR, 84: Date.now() - 25 * HOUR };
+    chrome.tabs.query.mockImplementation((query, callback) => callback([
+      { id: 83, title: 'Recent', url: 'https://example.com/recent', discarded: true },
+      { id: 84, title: 'Old', url: 'https://example.com/old', discarded: true }
+    ]));
+    const reloaded = new Set();
+    chrome.tabs.reload.mockImplementation((tabId, options, callback) => {
+      reloaded.add(tabId);
+      callback();
+    });
+    chrome.tabs.get.mockImplementation((tabId, callback) => callback({
+      id: tabId,
+      status: reloaded.has(tabId) ? 'complete' : 'unloaded',
+      discarded: !reloaded.has(tabId),
+      active: false,
+      lastAccessed: viewedAt[tabId]
+    }));
+    const { onMessage } = executeBackgroundJs();
+
+    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(1000);
+    chrome.tabs.onUpdated.callbackQueue.forEach(listener => listener(83, { status: 'complete' }));
+    chrome.tabs.onUpdated.callbackQueue.forEach(listener => listener(84, { status: 'complete' }));
+
+    expect([...reloaded]).toEqual([83, 84]);
+    expect(chrome.tabs.discard.mock.calls.map(([tabId]) => tabId)).toEqual([84]);
+  });
+
+  test('a sleeping tab that never finishes loading goes back to sleep after the tab time limit, even if viewed recently', async () => {
     chrome.tabs.query.mockImplementation((query, callback) => callback([
       { id: 82, title: 'Slow', url: 'https://example.com/slow', discarded: true }
     ]));
-    chrome.tabs.get.mockImplementation((tabId, callback) => callback({ id: tabId, status: 'loading', discarded: false, active: false }));
+    chrome.tabs.get.mockImplementation((tabId, callback) => callback({ id: tabId, status: 'loading', discarded: false, active: false, lastAccessed: Date.now() }));
     chrome.tabs.get.mockImplementationOnce((tabId, callback) => callback({ id: tabId, status: 'unloaded', discarded: true }));
     const { onMessage } = executeBackgroundJs();
 

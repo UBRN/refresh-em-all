@@ -56,6 +56,8 @@ const MAX_TAB_REFRESH_MS = 30000;
 // Sleeping tabs stay awake until they finish loading. Past this many, the next batch waits.
 const MAX_WAKING_TABS = 12;
 let wakingTabs = 0;
+// A sleeping tab the user viewed this recently stays awake once reloaded.
+const RECENT_VIEW_MS = 24 * 60 * 60 * 1000;
 // A page that never answers the media capture still gets reloaded, just without it.
 const MEDIA_CAPTURE_TIMEOUT_MS = 3000;
 // Chrome closes the popup when the tab under it reloads, so the toolbar badge
@@ -758,7 +760,9 @@ async function refreshTab(tab, retryCount, attempt) {
 // A sleeping tab wakes to reload. Once its fresh files are in Chrome's cache it goes
 // back to sleep, so a run over many sleeping tabs does not leave them all in memory;
 // opening it later loads those fresh files. A tab the user switched to stays awake,
-// even after the user leaves it again.
+// even after the user leaves it again, and so does one viewed in the last 24 hours:
+// opening a sleeping tab shows a blank page first. Chrome before 121 has no
+// lastAccessed, so there every other tab goes back to sleep.
 function discardWhenLoaded(tabId) {
     wakingTabs++;
     const stopWaiting = () => {
@@ -771,6 +775,8 @@ function discardWhenLoaded(tabId) {
         stopWaiting();
         chrome.tabs.get(tabId, (tab) => {
             if (chrome.runtime.lastError || !tab || tab.active || tab.discarded) return;
+            // One still loading at the time limit sleeps anyway, so loads cannot pile up.
+            if (tab.status === 'complete' && Date.now() - tab.lastAccessed < RECENT_VIEW_MS) return;
             chrome.tabs.discard(tabId, () => void chrome.runtime.lastError);
         });
     };
