@@ -11,6 +11,8 @@ if (typeof Element !== 'undefined') {
     return !this.closest('[style*="display: none"]');
   };
   global.CSS = { supports: jest.fn(() => true) };
+  // jsdom keeps no undo history; a test says when the user has edited the page.
+  document.queryCommandEnabled = jest.fn(() => false);
 }
 
 const localeRoot = path.join(__dirname, '..', '_locales');

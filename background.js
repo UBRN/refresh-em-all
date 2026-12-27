@@ -970,11 +970,21 @@ function preserveMediaState() {
         // Pages also keep their own state in hidden inputs. Chrome tells those from
         // inputs the user edited, except before version 119 and in inputs it does not
         // validate; there, and in a hidden textarea an editor may mirror, the text counts.
+        const marksEdits = CSS.supports('selector(:user-valid)');
+        const mayBeEdited = field => !marksEdits || field.matches(':is(:user-valid, :user-invalid)');
         const isPageState = field => field.type !== 'textarea'
             && !field.checkVisibility({ checkVisibilityCSS: true })
             && field.willValidate
-            && CSS.supports('selector(:user-valid)')
-            && !field.matches(':is(:user-valid, :user-invalid)');
+            && !mayBeEdited(field);
+        // React and similar pages copy every keystroke into the default value, so the two
+        // never differ there. Such a field counts once the page holds an edit to undo and
+        // the field is focused or marked as edited; a submit alone also marks the fields
+        // the page filled in, and Chrome marks a field only when the user leaves it.
+        // Chrome throws on the undo question in SVG and other XML documents.
+        const pageWasEdited = ['text/html', 'application/xhtml+xml'].includes(document.contentType)
+            && document.queryCommandEnabled('undo');
+        const isMirroredEdit = field => pageWasEdited
+            && (field === document.activeElement || mayBeEdited(field));
         // The browser strips line breaks, and for some types outer spaces, from the
         // value it loads, so both sides compare without them.
         const clean = text => text.replace(/[\r\n]/g, '').trim();
@@ -982,7 +992,7 @@ function preserveMediaState() {
             const value = clean(field.value);
             return isTextField(field)
                 && value !== ''
-                && value !== clean(field.defaultValue)
+                && (value !== clean(field.defaultValue) || isMirroredEdit(field))
                 && !isSearchBox(field)
                 && !isPageState(field);
         });
