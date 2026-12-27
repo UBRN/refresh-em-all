@@ -1,19 +1,19 @@
 # Chrome Web Store visual assets
 
-These files are reviewable listing inputs for Refresh Em All v2.6.0. They are
+These files are reviewable listing inputs for Refresh Em All v2.7.0. They are
 not part of the extension runtime package and must not be added to the package
 allowlist in `scripts/package-extension.js`.
 
 ## Provenance
 
-The screenshots are captured from `refresh-em-all-v2.6.0.zip` (188,142 bytes)
+The screenshots are captured from `refresh-em-all-v2.7.0.zip` (196,636 bytes)
 after requiring this SHA-256:
 
 ```text
-49e1f3b93481a55481b18edcf88517fd92f6938b2bd5cde49fcbdb88b74145f7
+1505924f9ff7c98be732a70b79836e410c2e76e198508b65ca945510453d5ad8
 ```
 
-Each capture run also asserts that the loaded extension reports version 2.6.0
+Each capture run also asserts that the loaded extension reports version 2.7.0
 and that the popup's resolved `@@ui_locale` matches the requested `--locale`,
 so a localized set cannot silently be a copy of another language.
 
@@ -53,18 +53,18 @@ Use Node.js 24 and the locked dependencies:
 ```bash
 npm ci
 npm run store-assets:capture -- \
-  --zip /absolute/path/to/refresh-em-all-v2.6.0.zip \
-  --sha256 49e1f3b93481a55481b18edcf88517fd92f6938b2bd5cde49fcbdb88b74145f7 \
-  --expect-version 2.6.0 --locale en
+  --zip /absolute/path/to/refresh-em-all-v2.7.0.zip \
+  --sha256 1505924f9ff7c98be732a70b79836e410c2e76e198508b65ca945510453d5ad8 \
+  --expect-version 2.7.0 --locale en
 npm run store-assets:capture -- \
-  --zip /absolute/path/to/refresh-em-all-v2.6.0.zip \
-  --sha256 49e1f3b93481a55481b18edcf88517fd92f6938b2bd5cde49fcbdb88b74145f7 \
-  --expect-version 2.6.0 --locale tr
+  --zip /absolute/path/to/refresh-em-all-v2.7.0.zip \
+  --sha256 1505924f9ff7c98be732a70b79836e410c2e76e198508b65ca945510453d5ad8 \
+  --expect-version 2.7.0 --locale tr
 npm run store-assets:promo
 npm run store-assets:verify -- \
-  --zip /absolute/path/to/refresh-em-all-v2.6.0.zip \
-  --sha256 49e1f3b93481a55481b18edcf88517fd92f6938b2bd5cde49fcbdb88b74145f7 \
-  --expect-version 2.6.0
+  --zip /absolute/path/to/refresh-em-all-v2.7.0.zip \
+  --sha256 1505924f9ff7c98be732a70b79836e410c2e76e198508b65ca945510453d5ad8 \
+  --expect-version 2.7.0
 ```
 
 Generated diagnostics and downscaled review copies are written beneath

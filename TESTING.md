@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **229 tests across 6 suites**
+- Jest unit/integration/contract suite: **243 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -16,7 +16,7 @@ Static coverage percentages are not kept here because an undated snapshot quickl
 - Chrome for Testing, which the Puppeteer version pinned in `package.json` downloads
 
 Node 24 LTS is the CI and local-development default recorded in `.nvmrc`.
-Puppeteer 25 requires Node 22.12 or later and is published as an ES module, so the
+Puppeteer 26 requires Node 22.12 or later and is published as an ES module, so the
 E2E harness loads it inside the launch function, where Node's `require` handles it and
 Jest never does. Node 26 is not currently supported by the dependency chain.
 Install the locked dependencies with `npm ci`.
@@ -91,6 +91,7 @@ npm run e2e:reliability:large
 - Shows the processed percentage on the toolbar badge during a run
 - Ignores a search box and hidden inputs the page filled in itself when it looks for typed text, but counts the other fields of a search form, hidden textareas, and hidden inputs where Chrome cannot tell who filled them
 - Detects typed text in fields of an unknown type, ignores the value attribute's stripped spaces and line breaks, and still answers when the page refuses to store media state
+- Counts typed text in a page that copies every keystroke into the default value, as React does, whether the field is focused or left, but not a field the page filled in or one that was sent and cleared, and still answers in an SVG document
 
 ### Popup
 
@@ -196,8 +197,9 @@ active tab. Together the harnesses verify:
 6. "Refresh All Tabs" in the toolbar popup reloads the tab under the popup last and shows a
    tick on the toolbar badge. Chrome closes the popup when that tab reloads.
 7. A tab with typed, unsent text is left alone and counted as skipped, also when the page has
-   since hidden the field. A tab whose hidden field and search box the page filled in itself
-   reloads. A recently viewed sleeping tab reloads and stays awake.
+   since hidden the field or copies the text into the default value, as React does. A tab whose
+   hidden field and search box the page filled in itself reloads, and so does one with a focused
+   field the page filled in. A recently viewed sleeping tab reloads and stays awake.
 8. The settings view accurately states that telemetry is disabled.
 9. Refresh history renders safely.
 10. Eight tabs across two windows reload once while paused and playing media state is preserved.

@@ -259,6 +259,105 @@ describe('Background refresh worker', () => {
     }
   });
 
+  // React keeps the default value equal to the value on every input event.
+  test.each([
+    ['typed text in the focused textarea', '<textarea></textarea>', { edited: true, focused: true }, true],
+    ['typed text in the focused input', '<input>', { edited: true, focused: true }, true],
+    ['typed text in a field the user left', '<textarea></textarea>', { edited: true, marked: true }, true],
+    ['typed text in a hidden step', '<input style="display: none">', { edited: true, marked: true }, true],
+    ['a field the page filled, with an edit elsewhere', '<input>', { edited: true }, false],
+    ['a focused field the page filled', '<textarea></textarea>', { focused: true }, false],
+    ['a field the page filled, after a submit', '<input>', { marked: true }, false],
+    ['a focused search box', '<input type="search">', { edited: true, focused: true }, false],
+    ['a lone field of a search form', '<form role="search"><input></form>', { edited: true, focused: true }, false],
+    ['a focused checkbox', '<input type="checkbox">', { edited: true, focused: true }, false]
+  ])('in a page that mirrors the value, the capture checks %s', async (_, markup, { edited, focused, marked }, expected) => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = markup;
+    const field = document.querySelector('input, textarea');
+    field.addEventListener('input', () => { field.defaultValue = field.value; });
+    field.value = 'half typed';
+    field.dispatchEvent(new Event('input'));
+    if (focused) field.focus();
+    field.matches = selector => selector.includes(':user-valid') && Boolean(marked);
+    document.queryCommandEnabled.mockImplementation(command => command === 'undo' && Boolean(edited));
+    try {
+      expect(injectedFunction().unsavedText).toBe(expected);
+    } finally {
+      document.queryCommandEnabled.mockImplementation(() => false);
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('a sent and cleared field that mirrors its value does not count', async () => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = '<textarea></textarea>';
+    const field = document.querySelector('textarea');
+    field.focus();
+    document.queryCommandEnabled.mockImplementation(() => true);
+    try {
+      field.value = field.defaultValue = 'half typed';
+      expect(injectedFunction().unsavedText).toBe(true);
+      field.value = field.defaultValue = '';
+      expect(injectedFunction().unsavedText).toBe(false);
+    } finally {
+      document.queryCommandEnabled.mockImplementation(() => false);
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('a draft counts when the page mirrors its value without the trailing space', async () => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = '<textarea></textarea>';
+    const field = document.querySelector('textarea');
+    field.focus();
+    field.value = 'half typed ';
+    field.defaultValue = 'half typed';
+    document.queryCommandEnabled.mockImplementation(() => true);
+    try {
+      expect(injectedFunction().unsavedText).toBe(true);
+    } finally {
+      document.queryCommandEnabled.mockImplementation(() => false);
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('without :user-valid, a field that mirrors its value counts once the page holds an edit', async () => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = '<textarea>half typed</textarea>';
+    document.querySelector('textarea').matches = () => { throw new Error('SyntaxError'); };
+    CSS.supports.mockReturnValue(false);
+    try {
+      expect(injectedFunction()?.unsavedText).toBe(false);
+      document.queryCommandEnabled.mockImplementation(() => true);
+      expect(injectedFunction()?.unsavedText).toBe(true);
+    } finally {
+      CSS.supports.mockReturnValue(true);
+      document.queryCommandEnabled.mockImplementation(() => false);
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('the capture still answers in an SVG document, where Chrome refuses the undo question', async () => {
+    const injectedFunction = await injectedCapture();
+
+    document.body.innerHTML = '<textarea></textarea>';
+    document.querySelector('textarea').value = 'typed';
+    Object.defineProperty(document, 'contentType', { configurable: true, value: 'image/svg+xml' });
+    document.queryCommandEnabled.mockImplementation(() => { throw new Error('InvalidStateError'); });
+    try {
+      expect(injectedFunction()?.unsavedText).toBe(true);
+    } finally {
+      delete document.contentType;
+      document.queryCommandEnabled.mockImplementation(() => false);
+      document.body.innerHTML = '';
+    }
+  });
+
   test('the capture counts hidden inputs where Chrome cannot tell whether the user edited them', async () => {
     const injectedFunction = await injectedCapture();
 
