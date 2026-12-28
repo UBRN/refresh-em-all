@@ -129,6 +129,41 @@ describe('Content-script media restoration', () => {
     expect(same.play).toHaveBeenCalledTimes(1);
   });
 
+  test('restores a fresh blob URL only when the player was initially empty', () => {
+    document.body.innerHTML = '<video></video><video src="blob:https://example.com/other"></video>';
+    const [empty, occupied] = [...document.querySelectorAll('video')].map(video => stubMedia(video, 0));
+    const saved = { src: 'blob:https://example.com/old', currentTime: 42, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved, video_1: saved }));
+
+    empty.src = 'blob:https://example.com/new';
+    empty.dispatchEvent(new Event('loadedmetadata'));
+    occupied.dispatchEvent(new Event('loadedmetadata'));
+    expect(empty.currentTime).toBe(42);
+    expect(empty.play).toHaveBeenCalledTimes(1);
+    expect(occupied.currentTime).toBe(0);
+    expect(occupied.play).not.toHaveBeenCalled();
+  });
+
+  test('a later player can restore state rejected at loadedmetadata', () => {
+    const addMedia = captureObserver();
+    document.body.innerHTML = '<video></video>';
+    const first = stubMedia(document.querySelector('video'), 0);
+    const saved = { src: 'https://example.com/video.mp4', currentTime: 37, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved }));
+
+    first.src = 'https://example.com/other.mp4';
+    first.dispatchEvent(new Event('loadedmetadata'));
+    expect(first.currentTime).toBe(0);
+    expect(first.play).not.toHaveBeenCalled();
+
+    const matching = stubMedia(document.createElement('video'));
+    matching.src = saved.src;
+    document.body.prepend(matching);
+    addMedia(matching);
+    expect(matching.currentTime).toBe(37);
+    expect(matching.play).toHaveBeenCalledTimes(1);
+  });
+
   test('rechecks the YouTube video id at loadedmetadata', () => {
     const { video, pageWindow } = youTubePage('AAA');
     stubMedia(video, 0);

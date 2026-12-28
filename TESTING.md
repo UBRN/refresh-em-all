@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **257 tests across 6 suites**
+- Jest unit/integration/contract suite: **259 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -152,6 +152,8 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 - Restores paused and playing media state
 - Waits for media metadata before restoring timestamps
 - Rechecks the source or YouTube video ID when metadata arrives
+- Accepts a fresh blob URL for a saved blob source only if the player was initially empty
+- Lets a later matching player use state rejected when metadata arrived
 - Handles dynamically inserted media
 - Avoids telemetry and browsing-data messages
 - Recovers from corrupted session state

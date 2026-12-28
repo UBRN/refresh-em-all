@@ -24,8 +24,7 @@
     }
 
     const restoredElements = new WeakSet();
-    // The element each saved state went to. A state belongs to that element while it
-    // stays in the page, so a source-less element inserted before it cannot take it.
+    // Reserve each state until its player leaves the page or fails the source recheck.
     const stateOwners = new Map();
     let youTubePlayerRestored = false;
     const isYouTube = /(^|\.)youtube\.com$/.test(window.location.hostname);
@@ -56,12 +55,16 @@
         media.play().catch(() => {});
     }
 
-    function restoreElement(media, savedState) {
+    function restoreElement(media, savedState, key) {
         restoredElements.add(media);
+        const initiallyEmpty = !media.currentSrc && !media.src;
 
         const applyState = () => {
             // The page may have picked another source while metadata was loading.
-            if (!sourceMatches(media, savedState)) return;
+            if (!sourceMatches(media, savedState, initiallyEmpty)) {
+                if (stateOwners.get(key) === media) stateOwners.delete(key);
+                return;
+            }
             const currentTime = Number(savedState.currentTime);
             if (Number.isFinite(currentTime) && currentTime >= 0) {
                 restoreProperty(media, 'currentTime', currentTime);
@@ -81,13 +84,14 @@
     }
 
     // An element that picks its resource through a <source> child reports an empty .src,
-    // so use .currentSrc (the resolved resource) and fall back to .src. A <source>-child
-    // element whose resource selection has not run yet has both empty and is restored
-    // without the source check.
-    function sourceMatches(media, savedState) {
+    // so use .currentSrc (the resolved resource) and fall back to .src.
+    function sourceMatches(media, savedState, initiallyEmpty = false) {
         if (isYouTube && savedState.isYouTube) return sameYouTubeVideo();
         const source = media.currentSrc || media.src;
-        return !source || source === savedState.src;
+        if (!source || source === savedState.src) return true;
+        // Streaming players can attach a fresh blob URL on every load.
+        return initiallyEmpty && source.startsWith('blob:')
+            && typeof savedState.src === 'string' && savedState.src.startsWith('blob:');
     }
 
     // YouTube reuses one video element for every video, so its saved state applies only
@@ -107,7 +111,7 @@
 
                 if (sourceMatches(media, savedState)) {
                     stateOwners.set(key, media);
-                    restoreElement(media, savedState);
+                    restoreElement(media, savedState, key);
                 }
             });
         }
