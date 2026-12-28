@@ -39,7 +39,8 @@ current video identifier. The extension does not read arbitrary page text for
 this feature.
 
 The same check asks the page whether a text area or text-like input field holds
-typed text, so a reload does not wipe it. It compares the field with the value
+typed text, including inside web components with open shadow roots. This helps
+avoid losing drafts on reload. It compares the field with the value
 the page loaded with and asks Chrome whether you edited it. A page's search box
 does not count. The check runs inside the page and returns only yes or no; the
 text itself is not read out, stored, or sent.
@@ -77,6 +78,11 @@ Refresh Em All uses the following browser-managed storage:
   last run could not reload, so the popup can offer to retry them. Tab ids are
   numbers Chrome assigns for the browser session; the list holds no URLs or
   titles and is replaced by every run that is not incognito.
+- After a statistics reset, `chrome.storage.session` holds the previous byte
+  totals and an expiry time under `statsUndo`. This lets you reopen the popup
+  and undo the reset within six seconds. Hover or keyboard focus can extend
+  the offer. The extension removes the copy on Undo or when the popup checks
+  the deadline and finds it has passed, including on the next open.
   `chrome.storage.session` is memory-backed, is never synced, is not readable by
   web pages, and Chrome discards it when the browser session ends.
 - `chrome.storage.local` holds at most ten refresh-history summaries under

@@ -7,6 +7,7 @@ const instrumentedSource = require('./instrumented-source');
 const repositoryRoot = path.join(__dirname, '..');
 const popupSource = fs.readFileSync(path.join(repositoryRoot, 'popup.js'), 'utf8');
 const popupJs = instrumentedSource('popup.js');
+const backgroundJs = instrumentedSource('background.js');
 const popupHtml = fs.readFileSync(path.join(repositoryRoot, 'popup.html'), 'utf8');
 
 const workerScript = { id: 'test-extension-id', url: 'chrome-extension://test-extension-id/background.js' };
@@ -28,37 +29,49 @@ function executePopupJs({
   cacheStats,
   siteAccess = true,
   mediaAccessAsked = true,
+  storage = { refreshHistory: history, cacheStats, mediaAccessAsked },
+  session = { retryTabIds },
   requestAccessResult = false,
   incognito = false,
   activeTab = { id: 7, title: 'Lofi beats - YouTube', url: 'https://www.youtube.com/watch?v=abc' },
   openTabs
 } = {}) {
   renderPopupDom();
-  const storage = { refreshHistory: history, cacheStats, mediaAccessAsked };
   chrome.runtime.onMessage.callbackQueue = [];
   chrome.runtime.onMessage.addListener.mockImplementation(callback => {
     chrome.runtime.onMessage.callbackQueue.push(callback);
   });
+  // Use the shipped worker for statistics so tests can interleave a real run
+  // with a popup reset and reopen the popup against the same storage.
+  let worker;
+  const sendToWorker = (message, callback) => {
+    if (!worker) {
+      new Function('chrome', backgroundJs)(chrome);
+      worker = chrome.runtime.onMessage.callbackQueue.pop();
+    }
+    return worker(message, { id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html') }, callback);
+  };
   chrome.runtime.sendMessage.mockImplementation((message, callback) => {
     if (message.action === 'getOperationStatus') callback?.(operationState);
     else if (message.action === 'startRefresh') callback?.({ success: true });
     else if (message.action === 'cancelOperation') callback?.({ success: true });
+    else if (callback) sendToWorker(message, callback);
     return Promise.resolve({});
   });
-  chrome.storage.local.get.mockImplementation((keys, callback) => {
-    callback(Object.fromEntries(keys.filter(key => storage[key] !== undefined).map(key => [key, storage[key]])));
-  });
-  chrome.storage.local.set.mockImplementation((values, callback) => {
-    Object.assign(storage, values);
-    callback?.();
-  });
-  chrome.storage.local.remove.mockImplementation((keys, callback) => {
-    keys.forEach(key => delete storage[key]);
-    callback?.();
-  });
-  chrome.storage.session.get.mockImplementation((keys, callback) => {
-    callback(retryTabIds === undefined ? {} : { retryTabIds });
-  });
+  for (const [area, store] of [[chrome.storage.local, storage], [chrome.storage.session, session]]) {
+    area.get.mockImplementation((keys, callback) => {
+      const values = Object.fromEntries(keys.filter(key => store[key] !== undefined).map(key => [key, store[key]]));
+      return callback ? callback(values) : Promise.resolve(values);
+    });
+    area.set.mockImplementation((values, callback) => {
+      Object.assign(store, values);
+      return callback ? callback() : Promise.resolve();
+    });
+    area.remove.mockImplementation((keys, callback) => {
+      keys.forEach(key => delete store[key]);
+      return callback ? callback() : Promise.resolve();
+    });
+  }
   chrome.tabs.query.mockImplementation(query => Promise.resolve(
     query.active || !openTabs ? (activeTab ? [activeTab] : []) : openTabs
   ));
@@ -75,6 +88,7 @@ function executePopupJs({
   const listener = chrome.runtime.onMessage.callbackQueue[0];
   const onMessage = (message, sender = workerScript) => listener(message, sender);
   onMessage.storage = storage;
+  onMessage.sendToWorker = sendToWorker;
   return onMessage;
 }
 

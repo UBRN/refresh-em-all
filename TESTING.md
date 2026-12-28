@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **243 tests across 6 suites**
+- Jest unit/integration/contract suite: **257 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -53,6 +53,7 @@ npm run e2e:reliability:large
   fallback, loading-wait, retry, and timeout paths
 - Proves a stalled reload times out without issuing a standard cached fallback
 - Cancels active operations
+- Stops when Chrome reports no network before a reload or retry, preserving only the counts and bytes reached so far
 - Finalizes cancellation immediately and prevents stale callbacks and retries from mutating a replacement refresh
 - Records a run whose worker stopped as interrupted in history instead of resuming it, records an already-cancelled one as cancelled, and reports the interruption to the popup once
 - Holds a status or start request that wakes the worker until a stopped run is recorded, so the stopped run is never served as live or left out of history, and marks its completion message as interrupted
@@ -79,7 +80,9 @@ npm run e2e:reliability:large
 - Reloads a tab without media capture when the page does not answer within three seconds, and ignores the late answer
 - Records a tab whose reload never answers as timed out and moves on
 - Leaves a tab with unsaved text alone in a run over every tab, but not in a single-tab run
+- Checks nested open shadow roots for drafts and uses each root's focused field
 - Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime or viewed it in the last 24 hours, and holds the next batch while 12 woken tabs are still loading
+- Frees a waking tab's place once when it closes and removes its listeners
 - Retries only the tabs listed in `tabIds`, and keeps the failed tab ids in session storage, not in history
 - Stores only tab ids in the run state it writes after every tab
 - Records a stopped run as cancelled when a cancel from a popup of its window kind arrives while the worker wakes
@@ -118,6 +121,8 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 - Moves keyboard focus between Refresh and Cancel as runs start and end, onto Refresh after a start failure, and between the list and its sub views
 - Renders sanitized local history with relative times, single-tab and interrupted labels
 - Renders the measured totals as estimates; Reset statistics offers Undo for six seconds and Undo keeps bytes measured since
+- Restores the remaining Undo time on reopen and removes expired offers
+- Exercises reset and Undo against a run finishing in the worker, with its statistics read delayed
 - Offers "Refresh only this tab" by site name, disables it with a reason on browser pages, keeps it on the Web Store, runs the single-tab path, and names the site when a single-tab run stops
 - Offers to retry the last run's failed tabs that are still open, from session storage only, so never after a browser restart
 - Says when tabs with unsaved text were left alone, also after a run with a failure
@@ -146,6 +151,7 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 
 - Restores paused and playing media state
 - Waits for media metadata before restoring timestamps
+- Rechecks the source or YouTube video ID when metadata arrives
 - Handles dynamically inserted media
 - Avoids telemetry and browsing-data messages
 - Recovers from corrupted session state

@@ -112,6 +112,37 @@ describe('Content-script media restoration', () => {
     expect(audio.pause).toHaveBeenCalled();
   });
 
+  test('rechecks the source at loadedmetadata', () => {
+    document.body.innerHTML = '<audio></audio><audio></audio>';
+    const [changed, same] = [...document.querySelectorAll('audio')].map(audio => stubMedia(audio, 0));
+    const saved = { src: 'https://example.com/one.mp3', currentTime: 120, volume: 0.5, paused: false };
+    executeContentScript(JSON.stringify({ audio_0: saved, audio_1: saved }));
+
+    changed.src = 'https://example.com/two.mp3';
+    same.src = saved.src;
+    changed.dispatchEvent(new Event('loadedmetadata'));
+    same.dispatchEvent(new Event('loadedmetadata'));
+    expect(changed.currentTime).toBe(0);
+    expect(changed.volume).toBe(1);
+    expect(changed.play).not.toHaveBeenCalled();
+    expect(same.currentTime).toBe(120);
+    expect(same.play).toHaveBeenCalledTimes(1);
+  });
+
+  test('rechecks the YouTube video id at loadedmetadata', () => {
+    const { video, pageWindow } = youTubePage('AAA');
+    stubMedia(video, 0);
+    executeContentScript(JSON.stringify({
+      video_0: { paused: false, currentTime: 120, src: video.src, isYouTube: true },
+      youtube_player_state: { paused: false, videoId: 'AAA' }
+    }), pageWindow);
+
+    pageWindow.location.search = '?v=BBB';
+    video.dispatchEvent(new Event('loadedmetadata'));
+    expect(video.currentTime).toBe(0);
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
   test('does not restore audio state when reordered sources no longer match', () => {
     document.body.innerHTML = [
       '<audio src="https://example.com/two.mp3"></audio>',

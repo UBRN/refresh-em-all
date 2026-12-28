@@ -60,6 +60,8 @@
         restoredElements.add(media);
 
         const applyState = () => {
+            // The page may have picked another source while metadata was loading.
+            if (!sourceMatches(media, savedState)) return;
             const currentTime = Number(savedState.currentTime);
             if (Number.isFinite(currentTime) && currentTime >= 0) {
                 restoreProperty(media, 'currentTime', currentTime);
@@ -82,8 +84,10 @@
     // so use .currentSrc (the resolved resource) and fall back to .src. A <source>-child
     // element whose resource selection has not run yet has both empty and is restored
     // without the source check.
-    function mediaSource(media) {
-        return media.currentSrc || media.src;
+    function sourceMatches(media, savedState) {
+        if (isYouTube && savedState.isYouTube) return sameYouTubeVideo();
+        const source = media.currentSrc || media.src;
+        return !source || source === savedState.src;
     }
 
     // YouTube reuses one video element for every video, so its saved state applies only
@@ -101,13 +105,7 @@
                 const savedState = mediaStates[key];
                 if (!savedState || restoredElements.has(media) || stateOwners.get(key)?.isConnected) return;
 
-                const source = mediaSource(media);
-                // Only video states carry isYouTube.
-                const sourceMatches = !source
-                    || source === savedState.src
-                    || (isYouTube && savedState.isYouTube && sameYouTubeVideo());
-
-                if (sourceMatches) {
+                if (sourceMatches(media, savedState)) {
                     stateOwners.set(key, media);
                     restoreElement(media, savedState);
                 }

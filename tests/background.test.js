@@ -259,6 +259,30 @@ describe('Background refresh worker', () => {
     }
   });
 
+  test('detects drafts in nested open shadow roots', async () => {
+    const capture = await injectedCapture();
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<search><input></search><div></div>';
+    root.querySelector('input').value = 'query';
+    const nested = root.querySelector('div').attachShadow({ mode: 'open' });
+    nested.innerHTML = '<textarea></textarea>';
+    const field = nested.querySelector('textarea');
+    try {
+      expect(capture().unsavedText).toBe(false);
+      field.value = 'draft';
+      expect(capture().unsavedText).toBe(true);
+      field.defaultValue = field.value;
+      document.queryCommandEnabled.mockImplementation(() => true);
+      expect(capture().unsavedText).toBe(false);
+      field.focus();
+      expect(capture().unsavedText).toBe(true);
+    } finally {
+      document.queryCommandEnabled.mockImplementation(() => false);
+      host.remove();
+    }
+  });
+
   // React keeps the default value equal to the value on every input event.
   test.each([
     ['typed text in the focused textarea', '<textarea></textarea>', { edited: true, focused: true }, true],
@@ -805,6 +829,67 @@ describe('Background refresh worker', () => {
     await jest.advanceTimersByTimeAsync(5000);
     expect(chrome.tabs.reload).toHaveBeenCalledTimes(16);
   });
+
+  test('closing a waking tab releases the queue once', async () => {
+    const tabs = Array.from({ length: 21 }, (_, id) => ({ id, discarded: true }));
+    chrome.tabs.query.mockImplementation((query, callback) => callback(tabs));
+    chrome.tabs.get.mockImplementation((id, callback) => callback(tabs[id]));
+    executeBackgroundJs().onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(chrome.tabs.reload).toHaveBeenCalledTimes(12);
+
+    chrome.tabs.onRemoved.callbackQueue.forEach(listener => listener(0));
+    await jest.advanceTimersByTimeAsync(250);
+    expect(chrome.tabs.reload).toHaveBeenCalledWith(12, { bypassCache: true }, expect.any(Function));
+    // A completion already queued for the closed tab must not settle it again.
+    chrome.tabs.onUpdated.callbackQueue.forEach(listener => listener(0, { status: 'complete' }));
+    expect(chrome.tabs.get.mock.calls.filter(([id]) => id === 0)).toHaveLength(1);
+    for (const event of [chrome.tabs.onUpdated, chrome.tabs.onRemoved, chrome.tabs.onActivated]) {
+      expect(event.removeListener).toHaveBeenCalledTimes(1);
+      expect(event.removeListener).toHaveBeenCalledWith(event.callbackQueue[event === chrome.tabs.onActivated ? 0 : 1]);
+    }
+  });
+
+  test.each(['capture', 'capture timeout', 'no access', 'sleeping tab', 'retry'])(
+    'stops offline before reload during %s', async route => {
+      const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      const tabs = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      chrome.tabs.query.mockImplementation((query, callback) => callback(tabs));
+      chrome.permissions.contains.mockResolvedValue(route !== 'no access');
+      chrome.tabs.get.mockImplementation((id, callback) => callback({
+        id, discarded: id === 2 && route === 'sleeping tab'
+      }));
+      chrome.scripting.executeScript.mockImplementation(({ target }, callback) => {
+        if (target.tabId === 2 && route.startsWith('capture')) {
+          online.mockReturnValue(false);
+          if (route === 'capture timeout') return;
+        }
+        callback([{ result: { count: 0, staleBytes: 5 } }]);
+      });
+      chrome.tabs.reload.mockImplementation((id, options, callback) => {
+        if (id === 1 && !route.startsWith('capture')) online.mockReturnValue(false);
+        if (id === 1 && route === 'retry') setRuntimeLastError({ message: 'Busy' });
+        callback();
+        setRuntimeLastError(undefined);
+      });
+      try {
+        executeBackgroundJs().onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+        await jest.advanceTimersByTimeAsync(5000);
+
+        expectEveryReloadToBypassLocalCache(1);
+        const accepted = route === 'retry' ? 0 : 1;
+        expect(sent('tabSucceeded')).toHaveLength(accepted);
+        expect(sent('refreshProgress')).toHaveLength(accepted);
+        expect(sent('refreshComplete')[0].details).toMatchObject({
+          cancelled: true, processedTabs: accepted, successfulTabs: accepted,
+          failedCount: 0, skippedCount: 0, staleBytes: route === 'no access' ? 0 : accepted * 5
+        });
+        expect(savedHistories()[0][0]).toMatchObject({ cancelled: true, successfulTabs: accepted });
+      } finally {
+        online.mockRestore();
+      }
+    }
+  );
 
   test('keeps cache bypass enabled for every discarded-tab reload retry', async () => {
     chrome.tabs.query.mockImplementation((query, callback) => callback([

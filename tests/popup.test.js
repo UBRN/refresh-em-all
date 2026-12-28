@@ -764,17 +764,104 @@ describe('Popup controller', () => {
     expect($('metaFiles').textContent).toBe('≈ 10.0 MB');
   });
 
+  async function reopenAfterReset(delay) {
+    const cacheStats = { lastRun: 10, total: 100, days: { '2026-08-24': 100 } };
+    const options = { storage: { cacheStats }, session: {} };
+    executePopupJs(options);
+    await settle();
+    $('openSettings').click();
+    $('resetStats').click();
+    await settle();
+    expect(options.storage.cacheStats).toBeUndefined();
+    // Only browser storage survives closing the popup and stopping the worker.
+    const reopenAt = Date.now() + delay;
+    jest.clearAllTimers();
+    jest.setSystemTime(reopenAt);
+
+    executePopupJs(options);
+    await settle();
+    $('openSettings').click();
+    return { ...options, cacheStats };
+  }
+
+  test('reopening the popup restores Undo for the remaining time', async () => {
+    const { storage, session, cacheStats } = await reopenAfterReset(1000);
+    expect($('undoReset').hidden).toBe(false);
+    $('undoResetButton').click();
+    await settle();
+    expect(storage.cacheStats).toEqual(cacheStats);
+    expect(session).toEqual({});
+  });
+
+  test('reopening the popup does not restart the Undo timer', async () => {
+    const { storage, session } = await reopenAfterReset(1000);
+    await settle(4999);
+    expect($('undoReset').hidden).toBe(false);
+    await settle(1);
+    expect($('undoReset').hidden).toBe(true);
+    expect(storage.cacheStats).toBeUndefined();
+    expect(session).toEqual({});
+  });
+
+  test('opening the popup after Undo expires discards the old totals', async () => {
+    const { storage, session } = await reopenAfterReset(6001);
+    expect($('undoReset').hidden).toBe(true);
+    expect($('resetStats').hidden).toBe(false);
+    expect(storage.cacheStats).toBeUndefined();
+    expect(session).toEqual({});
+  });
+
+  test.each(['reset', 'Undo'])('serializes %s with a finishing run', async action => {
+    jest.setSystemTime(new Date(2026, 7, 24, 12));
+    const { storage, sendToWorker } = executePopupJs({
+      cacheStats: { lastRun: 10, total: 100, days: { '2026-08-24': 100 } }
+    });
+    await settle();
+    $('openSettings').click();
+    if (action === 'Undo') {
+      $('resetStats').click();
+      await settle();
+    }
+
+    // Pause the run after reading the old totals but before writing the new ones.
+    let finish;
+    chrome.storage.local.get.mockImplementationOnce((keys, callback) => {
+      const snapshot = storage.cacheStats;
+      finish = () => callback({ cacheStats: snapshot });
+    });
+    chrome.tabs.query.mockImplementationOnce((query, callback) => callback([{ id: 7 }]));
+    chrome.tabs.get.mockImplementationOnce((id, callback) => callback({ id }));
+    chrome.tabs.reload.mockImplementationOnce((id, options, callback) => callback());
+    chrome.scripting = { executeScript: jest.fn((details, callback) => callback([{ result: { count: 0, staleBytes: 5 } }])) };
+    sendToWorker({ action: 'startRefresh' }, jest.fn());
+    await settle();
+    $(action === 'reset' ? 'resetStats' : 'undoResetButton').click();
+    await settle();
+    finish();
+    await settle();
+
+    if (action === 'reset') {
+      expect(storage.cacheStats).toBeUndefined();
+      $('undoResetButton').click();
+      await settle();
+    }
+    expect(storage.cacheStats).toEqual({ lastRun: 5, total: 105, days: { '2026-08-24': 105 } });
+    expect(storage.refreshHistory).toHaveLength(1);
+  });
+
   test('resets statistics and Undo brings them back, keeping bytes measured since', async () => {
     const onMessage = executePopupJs({ cacheStats: { lastRun: 10, total: 100, days: { '2026-08-24': 100 } } });
     await settle();
     $('openSettings').click();
 
     $('resetStats').click();
+    await settle();
     expect(onMessage.storage.cacheStats).toBeUndefined();
     expect($('undoReset').hidden).toBe(false);
 
     onMessage.storage.cacheStats = { lastRun: 5, total: 5, days: { '2026-08-24': 5 } };
     $('undoResetButton').click();
+    await settle();
 
     expect(onMessage.storage.cacheStats).toEqual({ lastRun: 5, total: 105, days: { '2026-08-24': 105 } });
     expect($('undoReset').hidden).toBe(true);
@@ -787,8 +874,10 @@ describe('Popup controller', () => {
     $('openSettings').click();
 
     $('resetStats').click();
+    await settle();
     onMessage.storage.cacheStats = { lastRun: 5, total: 5, days: { '2026-08-01': 5 } };
     $('undoResetButton').click();
+    await settle();
 
     const kept = Object.keys(onMessage.storage.cacheStats.days);
     expect(kept).toHaveLength(31);
@@ -803,6 +892,7 @@ describe('Popup controller', () => {
 
     $('resetStats').focus();
     $('resetStats').click();
+    await settle();
     expect($('statusText').textContent).toBe('Statistics reset.');
     expect(document.activeElement).toBe($('undoResetButton'));
     await settle(12000);
@@ -1072,8 +1162,10 @@ describe('Popup controller', () => {
     $('openSettings').click();
 
     $('resetStats').click();
+    await settle();
     onMessage.storage.cacheStats = { lastRun: 0, total: 0, days: {} };
     $('undoResetButton').click();
+    await settle();
 
     expect(onMessage.storage.cacheStats).toEqual(expect.objectContaining({ lastRun: 0, total: 100 }));
   });
