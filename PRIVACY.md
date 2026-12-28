@@ -95,10 +95,11 @@ Refresh Em All uses the following browser-managed storage:
   totals keyed by local date. It contains no URLs, hostnames, per-site, or
   per-tab data. The reset control in the popup clears it.
 - `chrome.storage.local` holds the Boolean `mediaAccessAsked` flag so the popup
-  asks about optional site access at most once, on the first refresh. It asks in
-  the popup first; Chrome's permission dialog opens only if the user chooses to
-  allow access. The Settings button remains available if the user wants to
-  request access later.
+  remembers whether the user answered the optional site access question.
+  The popup asks on the first use of "Refresh All Tabs" without site access.
+  "Refresh only this tab" skips the question. Chrome's permission dialog opens
+  only if the user chooses to allow access. The Settings button remains
+  available if the user wants to request access later.
 - The relevant page's `sessionStorage` temporarily holds media state under the
   `refreshEmAllMediaState` key so it can survive that page's reload. The bundled
   content script removes the entry when it reads it. If it cannot be consumed,

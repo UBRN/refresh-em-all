@@ -58,7 +58,7 @@ const MAX_WAKING_TABS = 12;
 let wakingTabs = 0;
 // A sleeping tab the user viewed this recently stays awake once reloaded.
 const RECENT_VIEW_MS = 24 * 60 * 60 * 1000;
-// A page that never answers the media capture still gets reloaded, just without it.
+// The same page check captures media and looks for unsaved text.
 const MEDIA_CAPTURE_TIMEOUT_MS = 3000;
 // Chrome closes the popup when the tab under it reloads, so the toolbar badge
 // carries the result for a few seconds after a run.
@@ -821,13 +821,15 @@ function isRestrictedTabUrl(url) {
 
 // Helper function to preserve state and refresh a normal tab
 function preserveStateAndRefreshTab(tab, retryCount, resolve, attempt) {
-    // Try to save media state before refreshing, but handle errors gracefully.
-    // A busy or hung page can hold the capture callback for the whole per-tab
-    // timeout; after MEDIA_CAPTURE_TIMEOUT_MS the tab reloads without it, and a
-    // late answer is ignored.
+    // Without an answer, only an explicit single-tab reload can risk a draft.
     let captureSettled = false;
     const captureTimeoutId = setTimeout(() => {
         captureSettled = true;
+        if (!singleTabRun) {
+            if (!isStaleAttempt(attempt)) stopIfOffline(attempt.generation);
+            resolve('skipped');
+            return;
+        }
         reloadTab(tab, retryCount, resolve, attempt);
     }, MEDIA_CAPTURE_TIMEOUT_MS);
     chrome.scripting.executeScript({

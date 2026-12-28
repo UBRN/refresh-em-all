@@ -2060,7 +2060,7 @@ describe('Background refresh worker', () => {
     }));
   });
 
-  test('reloads a tab without media capture when the page does not answer in three seconds', async () => {
+  test('skips a tab that does not answer in three seconds unless refreshed on its own', async () => {
     let lateCaptureCallback;
     chrome.tabs.query.mockImplementation((query, callback) => callback([
       { id: 133, title: 'Hung', url: 'https://example.com/hung', discarded: false },
@@ -2078,15 +2078,23 @@ describe('Background refresh worker', () => {
     onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
     await jest.advanceTimersByTimeAsync(2999);
     expect(chrome.tabs.reload).not.toHaveBeenCalled();
+    expect(sent('tabSkipped')).toHaveLength(0);
     await jest.advanceTimersByTimeAsync(1);
-    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([133]);
+    expect(chrome.tabs.reload).not.toHaveBeenCalled();
+    expect(sent('tabSkipped')).toEqual([{ action: 'tabSkipped', tabId: 133 }]);
 
     lateCaptureCallback([{ result: { success: true, count: 1, staleBytes: 5 } }]);
     await jest.runAllTimersAsync();
 
-    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([133, 134]);
+    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([134]);
     const completion = sent('refreshComplete')[0];
-    expect(completion.details).toEqual(expect.objectContaining({ failedCount: 0, staleBytes: 0 }));
+    expect(completion.details).toMatchObject({
+      successfulTabs: 1, skippedCount: 1, unsavedCount: 0, failedCount: 0, staleBytes: 0
+    });
+
+    onMessage({ action: 'startRefresh', tabId: 133 }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(chrome.tabs.reload).toHaveBeenCalledWith(133, { bypassCache: true }, expect.any(Function));
   });
 
   test('records a tab whose reload never answers as timed out and moves on', async () => {
