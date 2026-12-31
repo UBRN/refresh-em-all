@@ -329,6 +329,26 @@ describe('Content-script media restoration', () => {
     expect(video.pause).toHaveBeenCalledTimes(pauses);
   });
 
+  test('a rejected audio state does not pause a YouTube video the user started', () => {
+    const { video, pageWindow } = youTubePage('AAA');
+    const player = document.querySelector('.html5-video-player');
+    player.className = '';
+    const audio = stubMedia(document.createElement('audio'), 0);
+    document.body.append(audio);
+    executeContentScript(JSON.stringify({
+      video_0: { paused: true, currentTime: 1200, src: 'blob:https://www.youtube.com/old', isYouTube: true },
+      audio_0: { paused: false, currentTime: 5, src: 'https://example.com/track.mp3' },
+      youtube_player_state: { paused: true, videoId: 'AAA' }
+    }), pageWindow);
+    video.pause.mockClear();
+
+    player.className = 'html5-video-player';
+    audio.src = 'https://example.com/other.mp3';
+    audio.dispatchEvent(new Event('loadedmetadata'));
+
+    expect(video.pause).not.toHaveBeenCalled();
+  });
+
   test('a host that only contains youtube.com keeps the source check', () => {
     const { video, pageWindow } = youTubePage('AAA', 'youtube.com.mirror.test');
     executeContentScript(JSON.stringify({

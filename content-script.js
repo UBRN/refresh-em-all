@@ -123,7 +123,7 @@
             });
         }
 
-        restoreYouTubePlayerState();
+        if (!onlyKey) restoreYouTubePlayerState();
     }
 
     function restoreYouTubePlayerState() {
