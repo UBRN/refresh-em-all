@@ -123,7 +123,7 @@ let latestHistory = [];
 // The last run's failed tabs, kept by the worker for this browser session only.
 let retryTabIds = [];
 let historyRevealed = false;
-let savedStats = null;
+let undoExpiresAt = 0;
 let undoTimer = 0;
 // Which worker operation this popup is showing. A completed or cancelled run can
 // broadcast after a newer refresh started, and acting on it would report the wrong
@@ -1077,61 +1077,31 @@ function initializeStats() {
     });
 }
 
-function endUndoWindow() {
-    const hadFocus = undoReset.contains(document.activeElement);
+function updateStatsUndo(action) {
+    const hadFocus = document.activeElement === resetStats || undoReset.contains(document.activeElement);
     clearTimeout(undoTimer);
-    savedStats = null;
-    undoReset.hidden = true;
-    resetStats.hidden = false;
-    if (hadFocus) resetStats.focus({ preventScroll: true });
+    resetStats.disabled = true;
+    chrome.runtime.sendMessage({ action, expiresAt: undoExpiresAt }, response => {
+        resetStats.disabled = false;
+        undoExpiresAt = chrome.runtime.lastError ? 0 : response?.expiresAt || 0;
+        const remaining = undoExpiresAt - Date.now();
+        resetStats.hidden = remaining > 0;
+        undoReset.hidden = remaining <= 0;
+        if (hadFocus) (remaining > 0 ? undoResetButton : resetStats).focus({ preventScroll: true });
+        if (action !== 'extendStatsUndo') initializeStats();
+        if (remaining <= 0) return;
+        if (action === 'resetStats') announce(t('statsResetDone'));
+
+        // A reopened popup gets only the time left. Hover or focus keeps the offer open.
+        undoTimer = setTimeout(() => {
+            const held = undoReset.matches(':hover') || undoReset.contains(document.activeElement);
+            updateStatsUndo(held ? 'extendStatsUndo' : 'getStatsUndo');
+        }, remaining);
+    });
 }
 
-// Undo stays for six seconds, and for as long as the pointer or keyboard focus is on it.
-function armUndoTimer() {
-    clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => {
-        if (undoReset.matches(':hover') || undoReset.contains(document.activeElement)) armUndoTimer();
-        else endUndoWindow();
-    }, 6000);
-}
-
-resetStats.addEventListener('click', () => {
-    chrome.storage.local.get(['cacheStats'], (result) => {
-        savedStats = result.cacheStats ?? null;
-    });
-    chrome.storage.local.remove(['cacheStats'], initializeStats);
-    const hadFocus = document.activeElement === resetStats;
-    resetStats.hidden = true;
-    undoReset.hidden = false;
-    if (hadFocus) undoResetButton.focus({ preventScroll: true });
-    announce(t('statsResetDone'));
-    armUndoTimer();
-});
-
-undoResetButton.addEventListener('click', () => {
-    const previous = savedStats ? readCacheStats(savedStats) : null;
-    endUndoWindow();
-    resetStats.focus({ preventScroll: true });
-    if (!previous) return;
-
-    // A run that finished after the reset added its bytes to a fresh record; keep them.
-    chrome.storage.local.get(['cacheStats'], (result) => {
-        const current = readCacheStats(result.cacheStats);
-        const days = { ...previous.days };
-        Object.entries(current.days).forEach(([key, value]) => {
-            if (Number.isFinite(value)) days[key] = (Number.isFinite(days[key]) ? days[key] : 0) + value;
-        });
-        chrome.storage.local.set({
-            cacheStats: {
-                // Any record means a run finished since the reset, even one that measured 0.
-                lastRun: result.cacheStats ? current.lastRun : previous.lastRun,
-                total: previous.total + current.total,
-                // At most 31 daily buckets, as the worker keeps.
-                days: Object.fromEntries(Object.keys(days).sort().slice(-31).map(key => [key, days[key]]))
-            }
-        }, initializeStats);
-    });
-});
+resetStats.addEventListener('click', () => updateStatsUndo('resetStats'));
+undoResetButton.addEventListener('click', () => updateStatsUndo('undoStatsReset'));
 
 // ---- Confetti ----
 // One burst from the success badge: canvas, time-based, 44 pieces, 1.5 s. It stops
@@ -1265,7 +1235,7 @@ const activeTabInitialization = Promise.resolve()
     })
     .finally(renderThisTab);
 initializeHistory();
-initializeStats();
+updateStatsUndo('getStatsUndo');
 Promise.allSettled([
     siteAccessInitialization,
     windowInitialization,

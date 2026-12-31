@@ -25,10 +25,10 @@ let operationFinalized = false;
 // often, and an open popup drops any generation below the one it is showing, so a
 // restarted worker must never reuse a number. Date.now() is about 1.7e12, far below 2^53.
 let currentGeneration = Date.now();
-// Finalization does a read-modify-write of cacheStats and refreshHistory. Two runs
-// can finalize close together (a cancel followed straight away by a new refresh),
-// so they queue instead of interleaving.
+// Run completion, statistics reset and Undo all read and write cacheStats.
+// Queue them so each sees the previous write.
 let finalizeQueue = Promise.resolve();
+const STATS_UNDO_MS = 6000;
 let batchTimeoutId = null;
 let staleBytesThisRun = 0;
 // True when the run covers only the tab the popup was opened over.
@@ -58,7 +58,7 @@ const MAX_WAKING_TABS = 12;
 let wakingTabs = 0;
 // A sleeping tab the user viewed this recently stays awake once reloaded.
 const RECENT_VIEW_MS = 24 * 60 * 60 * 1000;
-// A page that never answers the media capture still gets reloaded, just without it.
+// The same page check captures media and looks for unsaved text.
 const MEDIA_CAPTURE_TIMEOUT_MS = 3000;
 // Chrome closes the popup when the tab under it reloads, so the toolbar badge
 // carries the result for a few seconds after a run.
@@ -154,7 +154,8 @@ chrome.runtime.onMessage.addListener(function onMessage(message, sender, sendRes
 
     // Until a run a previous worker left unfinished is recorded, a status answer would
     // serve it as live, and a new claim would keep it out of history.
-    if (interruptedRunPending && (message.action === 'startRefresh' || message.action === 'getOperationStatus')) {
+    const statsRequest = ['resetStats', 'undoStatsReset', 'getStatsUndo', 'extendStatsUndo'].includes(message.action);
+    if (interruptedRunPending && (statsRequest || message.action === 'startRefresh' || message.action === 'getOperationStatus')) {
         interruptedRunRecorded.then(() => onMessage(message, sender, sendResponse));
         return true;
     }
@@ -165,6 +166,20 @@ chrome.runtime.onMessage.addListener(function onMessage(message, sender, sendRes
         interruptedRunRecorded.then(() => sendResponse({
             success: operationCancelled && runIncognito === cancelRequestedIncognito
         }));
+        return true;
+    }
+
+    if (statsRequest) {
+        // A popup can reopen while reset is still queued. Read its offer in the
+        // same order as writes, and honor an Undo clicked before the deadline.
+        const requestedAt = Date.now();
+        finalizeQueue = finalizeQueue.then(() => updateStatsUndo(message, requestedAt))
+            .catch(error => {
+                console.error('[Refresh Em All] Statistics update failed:', error);
+                return { success: false };
+            });
+        // The popup can close before the write completes.
+        finalizeQueue.then(sendResponse);
         return true;
     }
 
@@ -395,10 +410,11 @@ async function initializeAndStartRefresh(tabs, sendResponse, generation, incogni
         return;
     }
 
+    let siteAccess = false;
     try {
-        hasSiteAccess = await chrome.permissions.contains({ origins: ['<all_urls>'] }) === true;
+        siteAccess = await chrome.permissions.contains({ origins: ['<all_urls>'] }) === true;
     } catch (error) {
-        hasSiteAccess = false;
+        // Without an answer the run goes on as if access was not given.
     }
 
     // The permission lookup is another await boundary the run can be replaced across.
@@ -406,6 +422,7 @@ async function initializeAndStartRefresh(tabs, sendResponse, generation, incogni
         sendResponse({ success: false });
         return;
     }
+    hasSiteAccess = siteAccess;
 
     tabStatuses = Object.fromEntries(tabsToRefresh.map(tab => [tab.id, 'pending']));
     persistOperationState();
@@ -542,29 +559,11 @@ function endRefreshOperation(generation, interrupted = false) {
     // two finalizations interleave and lose one run's bytes or history entry.
     finalizeQueue = finalizeQueue.then(() => new Promise(resolveFinalize => {
       chrome.storage.local.get(['cacheStats'], (result) => {
-        const previous = result.cacheStats
-            && typeof result.cacheStats === 'object'
-            && !Array.isArray(result.cacheStats)
-            ? result.cacheStats
-            : {};
-        const previousDays = previous.days
-            && typeof previous.days === 'object'
-            && !Array.isArray(previous.days)
-            ? previous.days
-            : {};
-        const today = dayKey();
-        const days = {
-            ...previousDays,
-            [today]: (Number.isFinite(previousDays[today]) ? previousDays[today] : 0) + finalStaleBytes
-        };
-        const prunedDays = Object.fromEntries(
-            Object.keys(days).sort().slice(-31).map(key => [key, days[key]])
-        );
-        const next = {
+        const next = mergeCacheStats(result.cacheStats, {
             lastRun: finalStaleBytes,
-            total: (Number.isFinite(previous.total) ? previous.total : 0) + finalStaleBytes,
-            days: prunedDays
-        };
+            total: finalStaleBytes,
+            days: { [dayKey()]: finalStaleBytes }
+        });
 
         // The ready screen offers to retry the failed tabs while they are still open. Tab
         // ids belong to one browser session, so the list lives in session storage.
@@ -598,7 +597,7 @@ function refreshTabsInBatches(tabs, generation) {
     }
 
     function processBatch() {
-        if (isStaleGeneration(generation)) return;
+        if (isStaleGeneration(generation) || stopIfOffline(generation)) return;
 
         if (wakingTabs >= MAX_WAKING_TABS) {
             batchTimeoutId = setTimeout(processBatch, BATCH_INTERVAL);
@@ -712,11 +711,19 @@ function recordTabFailure(tab, error, generation) {
     failedTabs.push({ ...tab, error });
 }
 
+// Use the stopped result so tabs left in the queue stay unprocessed.
+function stopIfOffline(generation) {
+    if (navigator.onLine !== false) return false;
+    operationCancelled = true;
+    endRefreshOperation(generation);
+    return true;
+}
+
 async function refreshTab(tab, retryCount, attempt) {
     // Check if tab still exists
     return new Promise((resolve) => {
         chrome.tabs.get(tab.id, (tabInfo) => {
-            if (isStaleAttempt(attempt)) {
+            if (isStaleAttempt(attempt) || stopIfOffline(attempt.generation)) {
                 resolve('skipped');
                 return;
             }
@@ -745,11 +752,11 @@ async function refreshTab(tab, retryCount, attempt) {
             if (tabInfo.discarded) {
                 // Discarded tabs reload without changing the user's active tab, and
                 // have no live media to capture. Once reloaded they sleep again.
-                basicReload(tab, retryCount, resolve, attempt, true);
+                reloadTab(tab, retryCount, resolve, attempt, { sleeping: true });
             } else if (!hasSiteAccess) {
                 // Without site access the capture injection would be rejected for
                 // every tab, so skip straight past it.
-                basicReload(tab, retryCount, resolve, attempt);
+                reloadTab(tab, retryCount, resolve, attempt);
             } else {
                 preserveStateAndRefreshTab(tab, retryCount, resolve, attempt);
             }
@@ -765,14 +772,19 @@ async function refreshTab(tab, retryCount, attempt) {
 // lastAccessed, so there every other tab goes back to sleep.
 function discardWhenLoaded(tabId) {
     wakingTabs++;
+    let waiting = true;
     const stopWaiting = () => {
+        if (!waiting) return false;
+        waiting = false;
         wakingTabs--;
         clearTimeout(timeoutId);
         chrome.tabs.onUpdated.removeListener(onUpdated);
         chrome.tabs.onActivated.removeListener(onActivated);
+        chrome.tabs.onRemoved.removeListener(onRemoved);
+        return true;
     };
     const discard = () => {
-        stopWaiting();
+        if (!stopWaiting()) return;
         chrome.tabs.get(tabId, (tab) => {
             if (chrome.runtime.lastError || !tab || tab.active || tab.discarded) return;
             // One still loading at the time limit sleeps anyway, so loads cannot pile up.
@@ -786,9 +798,13 @@ function discardWhenLoaded(tabId) {
     const onActivated = ({ tabId: activatedTabId }) => {
         if (activatedTabId === tabId) stopWaiting();
     };
+    const onRemoved = removedTabId => {
+        if (removedTabId === tabId) stopWaiting();
+    };
     const timeoutId = setTimeout(discard, MAX_TAB_REFRESH_MS);
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.onActivated.addListener(onActivated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
 }
 
 function isRestrictedTabUrl(url) {
@@ -807,14 +823,16 @@ function isRestrictedTabUrl(url) {
 
 // Helper function to preserve state and refresh a normal tab
 function preserveStateAndRefreshTab(tab, retryCount, resolve, attempt) {
-    // Try to save media state before refreshing, but handle errors gracefully.
-    // A busy or hung page can hold the capture callback for the whole per-tab
-    // timeout; after MEDIA_CAPTURE_TIMEOUT_MS the tab reloads without it, and a
-    // late answer is ignored.
+    // Without an answer, only an explicit single-tab reload can risk a draft.
     let captureSettled = false;
     const captureTimeoutId = setTimeout(() => {
         captureSettled = true;
-        basicReload(tab, retryCount, resolve, attempt);
+        if (!singleTabRun) {
+            if (!isStaleAttempt(attempt)) stopIfOffline(attempt.generation);
+            resolve('skipped');
+            return;
+        }
+        reloadTab(tab, retryCount, resolve, attempt);
     }, MEDIA_CAPTURE_TIMEOUT_MS);
     chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -831,58 +849,34 @@ function preserveStateAndRefreshTab(tab, retryCount, resolve, attempt) {
             return;
         }
 
+        // Chrome refuses to run the check on some pages, such as its error pages.
         const error = chrome.runtime.lastError;
         if (error) {
-            basicReload(tab, retryCount, resolve, attempt);
+            reloadTab(tab, retryCount, resolve, attempt);
             return;
         }
 
         // A reload would lose text the user typed. A run over every tab leaves that
-        // tab alone; reloading only this tab is the user's explicit choice.
-        if (injectionResults?.[0]?.result?.unsavedText === true && !singleTabRun) {
-            resolve('unsaved');
+        // tab alone, also when the check broke off without an answer; reloading only
+        // this tab is the user's explicit choice.
+        const result = injectionResults?.[0]?.result;
+        if (!singleTabRun && (!result || result.unsavedText === true)) {
+            resolve(result ? 'unsaved' : 'skipped');
             return;
         }
 
         // A retry captures the same unchanged page again, so the tab's bytes count once.
-        const measuredStaleBytes = injectionResults?.[0]?.result?.staleBytes;
+        const measuredStaleBytes = result?.staleBytes;
         if (Number.isFinite(measuredStaleBytes)) attempt.staleBytes = measuredStaleBytes;
-        const capturedCount = injectionResults?.[0]?.result?.count;
+        const capturedCount = result?.count;
         // Unexpected or absent results restore rather than silently dropping captured state.
-        const hasStateToRestore = capturedCount !== 0;
-
-        chrome.tabs.reload(tab.id, { bypassCache: true }, () => {
-            if (chrome.runtime.lastError) {
-                if (retryCount < MAX_RETRIES) {
-                    setTimeout(() => {
-                        if (isStaleAttempt(attempt)) { resolve('skipped'); return; }
-                        refreshTab(tab, retryCount + 1, attempt).then(resolve);
-                    }, 500 * (retryCount + 1));
-                } else {
-                    recordTabFailure(
-                        tab,
-                        chrome.runtime.lastError.message || t('errorReloadFailed'),
-                        attempt.generation
-                    );
-                    resolve(false);
-                }
-            } else {
-                // Scheduled only after the reload is dispatched: an
-                // already-loading tab can otherwise reach "complete" for
-                // its previous navigation and consume the saved state.
-                if (!isStaleAttempt(attempt) && hasStateToRestore) {
-                    scheduleMediaRestore(tab.id);
-                }
-                resolve(true);
-            }
-        });
+        reloadTab(tab, retryCount, resolve, attempt, { restoreMedia: capturedCount !== 0 });
     });
 }
 
-// Basic reload without trying to preserve state. Only the reload that wakes a
-// sleeping tab puts it back to sleep: a retry looks at the tab again first.
-function basicReload(tab, retryCount, resolve, attempt, sleeping) {
-    if (isStaleAttempt(attempt)) {
+// Capture can outlast the connection. Check again at dispatch, including on retries.
+function reloadTab(tab, retryCount, resolve, attempt, { sleeping, restoreMedia } = {}) {
+    if (isStaleAttempt(attempt) || stopIfOffline(attempt.generation)) {
         resolve('skipped');
         return;
     }
@@ -904,6 +898,9 @@ function basicReload(tab, retryCount, resolve, attempt, sleeping) {
                 resolve(false);
             }
         } else {
+            // Schedule only after dispatch so a previous navigation cannot consume the state.
+            // The page reloads even if the run was cancelled in the meantime.
+            if (restoreMedia) scheduleMediaRestore(tab.id);
             if (sleeping) discardWhenLoaded(tab.id);
             resolve(true);
         }
@@ -949,6 +946,51 @@ function dayKey(date = new Date()) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+// The newer record wins for lastRun, even if that run measured zero bytes.
+function mergeCacheStats(previous, current) {
+    const bytes = value => Number.isFinite(value) ? value : 0;
+    const days = {};
+    for (const record of [previous, current]) {
+        if (!record?.days || typeof record.days !== 'object' || Array.isArray(record.days)) continue;
+        for (const [key, value] of Object.entries(record.days)) {
+            if (Number.isFinite(value)) days[key] = bytes(days[key]) + value;
+        }
+    }
+    return {
+        lastRun: bytes((current ?? previous)?.lastRun),
+        total: bytes(previous?.total) + bytes(current?.total),
+        days: Object.fromEntries(Object.keys(days).sort().slice(-31).map(key => [key, days[key]]))
+    };
+}
+
+async function updateStatsUndo(message, requestedAt) {
+    // The offer sits beside cacheStats so one write changes both. With two writes, a
+    // failure between them would let Undo add the same totals twice.
+    const { statsUndo, cacheStats } = await chrome.storage.local.get(['statsUndo', 'cacheStats']);
+    const active = statsUndo && requestedAt < statsUndo.expiresAt;
+
+    if (message.action === 'resetStats' && !active) {
+        const previous = mergeCacheStats(null, cacheStats);
+        const expiresAt = Date.now() + STATS_UNDO_MS;
+        await chrome.storage.local.set({ cacheStats: null, statsUndo: { previous, expiresAt } });
+        return { expiresAt };
+    }
+    if (message.action === 'extendStatsUndo' && statsUndo?.expiresAt === message.expiresAt) {
+        const expiresAt = Date.now() + STATS_UNDO_MS;
+        await chrome.storage.local.set({ statsUndo: { ...statsUndo, expiresAt } });
+        return { expiresAt };
+    }
+    // An extension may have moved the deadline after the popup sent this click.
+    if (active && message.action === 'undoStatsReset') {
+        await chrome.storage.local.set({ cacheStats: mergeCacheStats(statsUndo.previous, cacheStats), statsUndo: null });
+        return { expiresAt: 0 };
+    }
+    if (active) return { expiresAt: statsUndo.expiresAt };
+    // Also discard an expired offer on the next open if the popup closed early.
+    if (statsUndo) await chrome.storage.local.remove(['statsUndo']);
+    return { expiresAt: 0 };
+}
+
 // Function to preserve media state before refresh
 function preserveMediaState() {
     try {
@@ -956,16 +998,30 @@ function preserveMediaState() {
         // also counts; contenteditable editors and iframes are not checked. field.type
         // reads an unknown type attribute as text.
         const textTypes = ['textarea', 'text', 'email', 'url', 'tel', 'number', 'password'];
-        const isTextField = field => textTypes.includes(field.type) && !field.disabled;
+        const isTextField = field => ['textarea', 'input'].includes(field.localName)
+            && textTypes.includes(field.type) && !field.disabled;
+        // A selector cannot cross a shadow boundary, so open roots are walked in turn.
+        const elementsIn = root => [...root.querySelectorAll('*')].flatMap(element =>
+            [element, ...elementsInShadowOf(element)]);
+        // A form returns a field named shadowRoot or matches ahead of its own member, and a
+        // document can return a form named host, so only a real shadow root is followed.
+        const elementsInShadowOf = element =>
+            element.shadowRoot instanceof ShadowRoot ? elementsIn(element.shadowRoot) : [];
+        const closestSearchForm = field => {
+            const root = field.getRootNode();
+            return field.closest('[role="search"], search')
+                ?? (root instanceof ShadowRoot ? closestSearchForm(root.host) : null);
+        };
         // Pages write the current query or folder into their search box, as Gmail and
         // YouTube do. It is either marked as one or the only text field of a search
         // form, of plain text type; in a form with several, all of them count.
         const isSearchBox = field => {
             if (field.getAttribute('role') === 'searchbox') return true;
-            const form = field.closest('[role="search"], search');
-            return Boolean(form) && field.type === 'text'
-                && !form.querySelector('[type="search"], [role="searchbox"]')
-                && [...form.querySelectorAll('input, textarea')].filter(isTextField).length === 1;
+            const form = field.type === 'text' && closestSearchForm(field);
+            if (!form) return false;
+            const elements = [...elementsIn(form), ...elementsInShadowOf(form)];
+            return !elements.some(element => Element.prototype.matches.call(element, '[type="search"], [role="searchbox"]'))
+                && elements.filter(isTextField).length === 1;
         };
         // Pages also keep their own state in hidden inputs. Chrome tells those from
         // inputs the user edited, except before version 119 and in inputs it does not
@@ -984,18 +1040,21 @@ function preserveMediaState() {
         const pageWasEdited = ['text/html', 'application/xhtml+xml'].includes(document.contentType)
             && document.queryCommandEnabled('undo');
         const isMirroredEdit = field => pageWasEdited
-            && (field === document.activeElement || mayBeEdited(field));
+            && (field === field.getRootNode().activeElement || mayBeEdited(field));
         // The browser strips line breaks, and for some types outer spaces, from the
         // value it loads, so both sides compare without them.
         const clean = text => text.replace(/[\r\n]/g, '').trim();
-        const unsavedText = [...document.querySelectorAll('textarea, input')].some(field => {
+        const hasDraft = field => {
+            if (!isTextField(field)) return false;
+            // Chrome reads a half-typed number such as 12e as empty.
+            if (field.validity.badInput) return true;
             const value = clean(field.value);
-            return isTextField(field)
-                && value !== ''
+            return value !== ''
                 && (value !== clean(field.defaultValue) || isMirroredEdit(field))
                 && !isSearchBox(field)
                 && !isPageState(field);
-        });
+        };
+        const unsavedText = elementsIn(document).some(hasDraft);
 
         let staleBytes = 0;
         for (const entry of performance.getEntriesByType('resource')) {

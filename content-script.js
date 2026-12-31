@@ -24,10 +24,10 @@
     }
 
     const restoredElements = new WeakSet();
-    // The element each saved state went to. A state belongs to that element while it
-    // stays in the page, so a source-less element inserted before it cannot take it.
+    // Reserve each state until its player leaves the page or fails the source recheck.
     const stateOwners = new Map();
     let youTubePlayerRestored = false;
+    let observing = true;
     const isYouTube = /(^|\.)youtube\.com$/.test(window.location.hostname);
 
     function restoreProperty(media, property, value) {
@@ -56,10 +56,21 @@
         media.play().catch(() => {});
     }
 
-    function restoreElement(media, savedState) {
+    function restoreElement(media, savedState, key) {
         restoredElements.add(media);
+        const initiallyEmpty = !media.currentSrc && !media.src;
 
         const applyState = () => {
+            // The page may have picked another source while metadata was loading.
+            if (!sourceMatches(media, savedState, initiallyEmpty)) {
+                if (stateOwners.get(key) === media) {
+                    stateOwners.delete(key);
+                    // The matching player may already be on the page. Later than the
+                    // observer looks, the user may be playing it.
+                    if (observing) restoreMedia(key);
+                }
+                return;
+            }
             const currentTime = Number(savedState.currentTime);
             if (Number.isFinite(currentTime) && currentTime >= 0) {
                 restoreProperty(media, 'currentTime', currentTime);
@@ -79,11 +90,14 @@
     }
 
     // An element that picks its resource through a <source> child reports an empty .src,
-    // so use .currentSrc (the resolved resource) and fall back to .src. A <source>-child
-    // element whose resource selection has not run yet has both empty and is restored
-    // without the source check.
-    function mediaSource(media) {
-        return media.currentSrc || media.src;
+    // so use .currentSrc (the resolved resource) and fall back to .src.
+    function sourceMatches(media, savedState, initiallyEmpty = false) {
+        if (isYouTube && savedState.isYouTube) return sameYouTubeVideo();
+        const source = media.currentSrc || media.src;
+        if (!source || source === savedState.src) return true;
+        // Streaming players can attach a fresh blob URL on every load.
+        return initiallyEmpty && source.startsWith('blob:')
+            && typeof savedState.src === 'string' && savedState.src.startsWith('blob:');
     }
 
     // YouTube reuses one video element for every video, so its saved state applies only
@@ -94,27 +108,22 @@
         return mediaStates.youtube_player_state?.videoId === currentVideoId;
     }
 
-    function restoreMedia() {
+    function restoreMedia(onlyKey) {
         for (const kind of ['video', 'audio']) {
             document.querySelectorAll(kind).forEach((media, index) => {
                 const key = `${kind}_${index}`;
+                if (onlyKey && key !== onlyKey) return;
                 const savedState = mediaStates[key];
                 if (!savedState || restoredElements.has(media) || stateOwners.get(key)?.isConnected) return;
 
-                const source = mediaSource(media);
-                // Only video states carry isYouTube.
-                const sourceMatches = !source
-                    || source === savedState.src
-                    || (isYouTube && savedState.isYouTube && sameYouTubeVideo());
-
-                if (sourceMatches) {
+                if (sourceMatches(media, savedState)) {
                     stateOwners.set(key, media);
-                    restoreElement(media, savedState);
+                    restoreElement(media, savedState, key);
                 }
             });
         }
 
-        restoreYouTubePlayerState();
+        if (!onlyKey) restoreYouTubePlayerState();
     }
 
     function restoreYouTubePlayerState() {
@@ -152,5 +161,8 @@
     });
 
     observer.observe(document.documentElement, { childList: true, subtree: true });
-    setTimeout(() => observer.disconnect(), 10000);
+    setTimeout(() => {
+        observing = false;
+        observer.disconnect();
+    }, 10000);
 })();

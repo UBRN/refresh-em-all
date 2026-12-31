@@ -112,6 +112,117 @@ describe('Content-script media restoration', () => {
     expect(audio.pause).toHaveBeenCalled();
   });
 
+  test('rechecks the source at loadedmetadata', () => {
+    document.body.innerHTML = '<audio></audio><audio></audio>';
+    const [changed, same] = [...document.querySelectorAll('audio')].map(audio => stubMedia(audio, 0));
+    const saved = { src: 'https://example.com/one.mp3', currentTime: 120, volume: 0.5, paused: false };
+    executeContentScript(JSON.stringify({ audio_0: saved, audio_1: saved }));
+
+    changed.src = 'https://example.com/two.mp3';
+    same.src = saved.src;
+    changed.dispatchEvent(new Event('loadedmetadata'));
+    same.dispatchEvent(new Event('loadedmetadata'));
+    expect(changed.currentTime).toBe(0);
+    expect(changed.volume).toBe(1);
+    expect(changed.play).not.toHaveBeenCalled();
+    expect(same.currentTime).toBe(120);
+    expect(same.play).toHaveBeenCalledTimes(1);
+  });
+
+  test('restores a fresh blob URL only when the player was initially empty', () => {
+    document.body.innerHTML = '<video></video><video src="blob:https://example.com/other"></video>';
+    const [empty, occupied] = [...document.querySelectorAll('video')].map(video => stubMedia(video, 0));
+    const saved = { src: 'blob:https://example.com/old', currentTime: 42, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved, video_1: saved }));
+
+    empty.src = 'blob:https://example.com/new';
+    empty.dispatchEvent(new Event('loadedmetadata'));
+    occupied.dispatchEvent(new Event('loadedmetadata'));
+    expect(empty.currentTime).toBe(42);
+    expect(empty.play).toHaveBeenCalledTimes(1);
+    expect(occupied.currentTime).toBe(0);
+    expect(occupied.play).not.toHaveBeenCalled();
+  });
+
+  test('a later player can restore state rejected at loadedmetadata', () => {
+    const addMedia = captureObserver();
+    document.body.innerHTML = '<video></video>';
+    const first = stubMedia(document.querySelector('video'), 0);
+    const saved = { src: 'https://example.com/video.mp4', currentTime: 37, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved }));
+
+    first.src = 'https://example.com/other.mp4';
+    first.dispatchEvent(new Event('loadedmetadata'));
+    expect(first.currentTime).toBe(0);
+    expect(first.play).not.toHaveBeenCalled();
+
+    const matching = stubMedia(document.createElement('video'));
+    matching.src = saved.src;
+    document.body.prepend(matching);
+    addMedia(matching);
+    expect(matching.currentTime).toBe(37);
+    expect(matching.play).toHaveBeenCalledTimes(1);
+  });
+
+  test('a matching player added before the first one is rejected gets the state', () => {
+    const addMedia = captureObserver();
+    document.body.innerHTML = '<video></video>';
+    const first = stubMedia(document.querySelector('video'), 0);
+    const saved = { src: 'https://example.com/video.mp4', currentTime: 37, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved }));
+
+    const matching = stubMedia(document.createElement('video'));
+    matching.src = saved.src;
+    document.body.prepend(matching);
+    addMedia(matching);
+    expect(matching.currentTime).toBe(0);
+
+    first.src = 'https://example.com/other.mp4';
+    first.dispatchEvent(new Event('loadedmetadata'));
+    expect(matching.currentTime).toBe(37);
+    expect(matching.play).toHaveBeenCalledTimes(1);
+    expect(first.play).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['inside the observation time', 0, 37],
+    ['after it', 10000, 0]
+  ])('a rejection %s offers only its own state again', (_case, delay, matchingTime) => {
+    document.body.innerHTML = '<audio></audio>';
+    const rejected = stubMedia(document.querySelector('audio'), 0);
+    executeContentScript(JSON.stringify({
+      audio_0: { src: 'https://example.com/track.mp3', currentTime: 37, paused: false },
+      video_0: { src: 'https://example.com/video.mp4', currentTime: 50, paused: false }
+    }));
+    jest.advanceTimersByTime(delay);
+
+    // Neither player was scanned: the page added both without a report from the observer.
+    const matching = stubMedia(document.createElement('audio'));
+    matching.src = 'https://example.com/track.mp3';
+    const video = stubMedia(document.createElement('video'));
+    video.src = 'https://example.com/video.mp4';
+    document.body.prepend(matching, video);
+    rejected.src = 'https://example.com/other.mp3';
+    rejected.dispatchEvent(new Event('loadedmetadata'));
+
+    expect(matching.currentTime).toBe(matchingTime);
+    expect(video.currentTime).toBe(0);
+  });
+
+  test('rechecks the YouTube video id at loadedmetadata', () => {
+    const { video, pageWindow } = youTubePage('AAA');
+    stubMedia(video, 0);
+    executeContentScript(JSON.stringify({
+      video_0: { paused: false, currentTime: 120, src: video.src, isYouTube: true },
+      youtube_player_state: { paused: false, videoId: 'AAA' }
+    }), pageWindow);
+
+    pageWindow.location.search = '?v=BBB';
+    video.dispatchEvent(new Event('loadedmetadata'));
+    expect(video.currentTime).toBe(0);
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
   test('does not restore audio state when reordered sources no longer match', () => {
     document.body.innerHTML = [
       '<audio src="https://example.com/two.mp3"></audio>',
@@ -216,6 +327,26 @@ describe('Content-script media restoration', () => {
     addMedia(document.createElement('video'));
 
     expect(video.pause).toHaveBeenCalledTimes(pauses);
+  });
+
+  test('a rejected audio state does not pause a YouTube video the user started', () => {
+    const { video, pageWindow } = youTubePage('AAA');
+    const player = document.querySelector('.html5-video-player');
+    player.className = '';
+    const audio = stubMedia(document.createElement('audio'), 0);
+    document.body.append(audio);
+    executeContentScript(JSON.stringify({
+      video_0: { paused: true, currentTime: 1200, src: 'blob:https://www.youtube.com/old', isYouTube: true },
+      audio_0: { paused: false, currentTime: 5, src: 'https://example.com/track.mp3' },
+      youtube_player_state: { paused: true, videoId: 'AAA' }
+    }), pageWindow);
+    video.pause.mockClear();
+
+    player.className = 'html5-video-player';
+    audio.src = 'https://example.com/other.mp3';
+    audio.dispatchEvent(new Event('loadedmetadata'));
+
+    expect(video.pause).not.toHaveBeenCalled();
   });
 
   test('a host that only contains youtube.com keeps the source check', () => {

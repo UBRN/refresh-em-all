@@ -10,15 +10,19 @@
 
 Refresh Em All reloads the tabs it can across every browser window. For each
 reload, it tells Chrome to fetch fresh files instead of reusing copies Chrome
-saved earlier. It does not delete those copies or change cookies, site storage,
-service workers, or other site data.
+saved earlier. It does not delete those copies or change cookies, service
+workers, or other data a site has stored. If you allow page access, it briefly
+adds the playback state of videos and audio to the page's own `sessionStorage`
+and removes it when it restores them after the reload. A tab that ends up not
+being reloaded can keep that entry until you close it.
 
 With one click, you can:
 
 - Reload your tabs without opening each one
 - Keep videos and audio where you left them, on a best-effort basis
-- Reload sleeping tabs without bringing them to the front, then let the ones you
-  have not viewed in the last 24 hours sleep again
+- Reload sleeping tabs without bringing them to the front. Unless you switch to
+  them, they go back to sleep if you haven't viewed them in the last 24 hours
+  or they take more than 30 seconds to load
 - Leave tabs where you have typed unsent text alone (a page's search box does not count)
 - Retry only the tabs that failed last time
 - See which reloads Chrome accepted, which failed, and which were skipped
@@ -43,7 +47,7 @@ reports anywhere.
   new saved-file data is measured, media settings cannot be read or restored,
   and tabs with typed text are not checked
 - Shows up to ten recent reload summaries
-- Waits while your computer is offline, so your tabs do not turn into error pages
+- Stops the refresh if Chrome goes offline. Start a new refresh when you're back online
 - Uses English or Turkish, following your browser language
 
 ## Behavior and limitations
@@ -69,15 +73,22 @@ reports anywhere.
 
 ## Optional permission
 
-On your first refresh, Refresh Em All asks in its popup whether to keep videos
-where you left them; Chrome's own permission dialog opens only if you choose to
-allow it. The permission lets the extension read the pages you refresh. It uses this
-optional permission only to keep videos and audio where you left them on a
-best-effort basis, to leave alone tabs with typed, unsent text when you reload
-all tabs, and to measure files served from copies Chrome saved earlier.
-Reloading still works if you say no, and then every tab reloads, typed text
-included. You can grant the permission later in
-**Settings**.
+If you haven't granted site access, the popup asks whether to keep videos
+where you left them the first time you choose **Refresh All Tabs**.
+**Refresh only this tab** skips this question. Chrome's permission dialog opens
+only if you choose to allow access.
+
+With permission to read pages, the extension tries to preserve video and audio
+playback and measures files served from copies Chrome saved earlier. When you
+refresh all tabs, it skips pages with unsent text and pages that don't answer
+the text check within three seconds or can't complete it. **Refresh only this
+tab** still reloads them. The check covers text fields in the page itself and in
+open shadow roots. It does not see text typed inside an iframe, a closed shadow
+root, or a rich text editor, so a reload can lose that text. Pages that Chrome
+does not let extensions read reload without a check.
+
+If you say no, tabs reload without a text check. You can grant the permission
+later in **Settings**.
 
 ## Installation
 

@@ -96,7 +96,7 @@ describe('Background refresh worker', () => {
       callback?.();
     });
     chrome.scripting = {
-      executeScript: jest.fn((details, callback) => callback?.([]))
+      executeScript: jest.fn((details, callback) => callback?.([{ result: { count: 0, staleBytes: 0, unsavedText: false } }]))
     };
     chrome.permissions = {
       contains: jest.fn().mockResolvedValue(true)
@@ -256,6 +256,118 @@ describe('Background refresh worker', () => {
       expect(injectedFunction().unsavedText).toBe(expected);
     } finally {
       document.body.innerHTML = '';
+    }
+  });
+
+  test('detects drafts in nested open shadow roots', async () => {
+    const capture = await injectedCapture();
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<search><input></search><div></div>';
+    root.querySelector('input').value = 'query';
+    const nested = root.querySelector('div').attachShadow({ mode: 'open' });
+    nested.innerHTML = '<textarea></textarea>';
+    const field = nested.querySelector('textarea');
+    try {
+      expect(capture().unsavedText).toBe(false);
+      field.value = 'draft';
+      expect(capture().unsavedText).toBe(true);
+      field.defaultValue = field.value;
+      document.queryCommandEnabled.mockImplementation(() => true);
+      expect(capture().unsavedText).toBe(false);
+      field.focus();
+      expect(capture().unsavedText).toBe(true);
+    } finally {
+      document.queryCommandEnabled.mockImplementation(() => false);
+      host.remove();
+    }
+  });
+
+  test.each([
+    ['the only field, in open shadow roots inside a search form', false, '<form role="search"><div></div></form>', '<input>'],
+    ['one of two fields in a shadow root inside a search form', true, '<form role="search"><div></div></form>', '<input><input>'],
+    ['a field beside a marked search box in the same shadow root', true, '<form role="search"><div></div></form>', '<input><input type="search">'],
+    ['a field in a shadow root outside any search form', true, '<div></div>', '<input>']
+  ])('typed text in %s counts: %s', async (_case, expected, markup, fields) => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = markup;
+    const outer = document.querySelector('div').attachShadow({ mode: 'open' });
+    outer.innerHTML = '<div></div>';
+    const inner = outer.querySelector('div').attachShadow({ mode: 'open' });
+    inner.innerHTML = fields;
+    inner.querySelector('input').value = 'query';
+    try {
+      expect(capture().unsavedText).toBe(expected);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('a draft beside a search form named host counts', async () => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = '<form name="host" role="search"><input></form><input id="draft">';
+    document.querySelector('#draft').value = 'typed';
+    // Browsers expose a named form on the page's document; jsdom does not.
+    document.host = document.querySelector('form');
+    try {
+      expect(capture().unsavedText).toBe(true);
+    } finally {
+      delete document.host;
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('the capture answers when fields are named after the element members it reads', async () => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = '<div role="search"><form><input id="q"><button name="matches"></button><button name="shadowRoot"></button></form></div>';
+    document.querySelector('#q').value = 'query';
+    // Chrome returns a form's fields by name ahead of its own members; jsdom does not.
+    for (const button of document.querySelectorAll('button')) {
+      Object.defineProperty(document.querySelector('form'), button.name, { value: button });
+    }
+    try {
+      expect(capture()?.unsavedText).toBe(false);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test.each([
+    ['its only field', false, '', '<input>'],
+    ['a field beside one outside the root', true, '<input>', '<input>'],
+    ['a field beside a marked search box', true, '<input>', '<input><input type="search">']
+  ])('in the shadow root of a host that is itself the search form, typed text in %s counts: %s', async (_case, expected, light, shadow) => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = `<div role="search">${light}</div>`;
+    const root = document.querySelector('div').attachShadow({ mode: 'open' });
+    root.innerHTML = shadow;
+    root.querySelector('input').value = 'typed';
+    try {
+      expect(capture().unsavedText).toBe(expected);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('a half-typed number, which Chrome reads as empty, counts', async () => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = '<input type="number">';
+    try {
+      expect(capture().unsavedText).toBe(false);
+      Object.defineProperty(document.querySelector('input'), 'validity', { value: { badInput: true } });
+      expect(capture().unsavedText).toBe(true);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('the capture still answers when an XML document has its own input element', async () => {
+    const capture = await injectedCapture();
+    const input = document.body.appendChild(document.createElementNS('urn:example', 'input'));
+    try {
+      expect(capture()?.unsavedText).toBe(false);
+    } finally {
+      input.remove();
     }
   });
 
@@ -806,6 +918,67 @@ describe('Background refresh worker', () => {
     expect(chrome.tabs.reload).toHaveBeenCalledTimes(16);
   });
 
+  test('closing a waking tab releases the queue once', async () => {
+    const tabs = Array.from({ length: 21 }, (_, id) => ({ id, discarded: true }));
+    chrome.tabs.query.mockImplementation((query, callback) => callback(tabs));
+    chrome.tabs.get.mockImplementation((id, callback) => callback(tabs[id]));
+    executeBackgroundJs().onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(chrome.tabs.reload).toHaveBeenCalledTimes(12);
+
+    chrome.tabs.onRemoved.callbackQueue.forEach(listener => listener(0));
+    await jest.advanceTimersByTimeAsync(250);
+    expect(chrome.tabs.reload).toHaveBeenCalledWith(12, { bypassCache: true }, expect.any(Function));
+    // A completion already queued for the closed tab must not settle it again.
+    chrome.tabs.onUpdated.callbackQueue.forEach(listener => listener(0, { status: 'complete' }));
+    expect(chrome.tabs.get.mock.calls.filter(([id]) => id === 0)).toHaveLength(1);
+    for (const event of [chrome.tabs.onUpdated, chrome.tabs.onRemoved, chrome.tabs.onActivated]) {
+      expect(event.removeListener).toHaveBeenCalledTimes(1);
+      expect(event.removeListener).toHaveBeenCalledWith(event.callbackQueue[event === chrome.tabs.onActivated ? 0 : 1]);
+    }
+  });
+
+  test.each(['capture', 'capture timeout', 'no access', 'sleeping tab', 'retry'])(
+    'stops offline before reload during %s', async route => {
+      const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      const tabs = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      chrome.tabs.query.mockImplementation((query, callback) => callback(tabs));
+      chrome.permissions.contains.mockResolvedValue(route !== 'no access');
+      chrome.tabs.get.mockImplementation((id, callback) => callback({
+        id, discarded: id === 2 && route === 'sleeping tab'
+      }));
+      chrome.scripting.executeScript.mockImplementation(({ target }, callback) => {
+        if (target.tabId === 2 && route.startsWith('capture')) {
+          online.mockReturnValue(false);
+          if (route === 'capture timeout') return;
+        }
+        callback([{ result: { count: 0, staleBytes: 5 } }]);
+      });
+      chrome.tabs.reload.mockImplementation((id, options, callback) => {
+        if (id === 1 && !route.startsWith('capture')) online.mockReturnValue(false);
+        if (id === 1 && route === 'retry') setRuntimeLastError({ message: 'Busy' });
+        callback();
+        setRuntimeLastError(undefined);
+      });
+      try {
+        executeBackgroundJs().onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+        await jest.advanceTimersByTimeAsync(5000);
+
+        expectEveryReloadToBypassLocalCache(1);
+        const accepted = route === 'retry' ? 0 : 1;
+        expect(sent('tabSucceeded')).toHaveLength(accepted);
+        expect(sent('refreshProgress')).toHaveLength(accepted);
+        expect(sent('refreshComplete')[0].details).toMatchObject({
+          cancelled: true, processedTabs: accepted, successfulTabs: accepted,
+          failedCount: 0, skippedCount: 0, staleBytes: route === 'no access' ? 0 : accepted * 5
+        });
+        expect(savedHistories()[0][0]).toMatchObject({ cancelled: true, successfulTabs: accepted });
+      } finally {
+        online.mockRestore();
+      }
+    }
+  );
+
   test('keeps cache bypass enabled for every discarded-tab reload retry', async () => {
     chrome.tabs.query.mockImplementation((query, callback) => callback([
       { id: 12, title: 'Discarded retry', url: 'https://example.com/discarded-retry', discarded: true }
@@ -919,13 +1092,37 @@ describe('Background refresh worker', () => {
     expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(1);
   });
 
+  test('restores media when the run is cancelled after Chrome took the reload but before it answered', async () => {
+    let answerReload;
+    chrome.tabs.query.mockImplementation((query, callback) => callback([
+      { id: 48, title: 'Media', url: 'https://example.com/media', discarded: false }
+    ]));
+    chrome.scripting.executeScript.mockImplementation((details, callback) => callback?.(
+      details.func ? [{ result: { count: 1, staleBytes: 0, unsavedText: false } }] : []
+    ));
+    chrome.tabs.reload.mockImplementation((tabId, options, callback) => { answerReload = callback; });
+    const { onMessage, onUpdated } = executeBackgroundJs();
+
+    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(0);
+    onMessage({ action: 'cancelOperation' }, popupPage, jest.fn());
+    answerReload();
+    await onUpdated(48, { status: 'complete' });
+
+    expect(chrome.scripting.executeScript).toHaveBeenLastCalledWith({
+      target: { tabId: 48 },
+      files: ['content-script.js']
+    }, expect.any(Function));
+  });
+
   test('schedules media restoration when the capture result shape is absent', async () => {
     chrome.tabs.query.mockImplementation((query, callback) => callback([
       { id: 18, title: 'Unknown capture', url: 'https://example.com/unknown-capture', discarded: false }
     ]));
+    chrome.scripting.executeScript.mockImplementation((details, callback) => callback?.([]));
     const { onMessage, onUpdated } = executeBackgroundJs();
 
-    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    onMessage({ action: 'startRefresh', tabId: 18 }, popupPage, jest.fn());
     await jest.advanceTimersByTimeAsync(100);
     expect(onUpdated).toEqual(expect.any(Function));
     await onUpdated(18, { status: 'complete' });
@@ -1154,6 +1351,28 @@ describe('Background refresh worker', () => {
       processedTabs: 1,
       successfulTabs: 1
     }));
+  });
+
+  test('a late permission answer from a cancelled run does not switch off the draft check of the next run', async () => {
+    let answerFirst;
+    chrome.permissions.contains.mockImplementationOnce(() => new Promise(resolve => { answerFirst = resolve; }));
+    chrome.tabs.query.mockImplementation((query, callback) => callback([
+      { id: 46, title: 'One', url: 'https://example.com/one', discarded: false },
+      { id: 47, title: 'Draft', url: 'https://example.com/draft', discarded: false }
+    ]));
+    chrome.scripting.executeScript.mockImplementation((details, callback) => {
+      callback([{ result: { count: 0, staleBytes: 0, unsavedText: details.target.tabId === 47 } }]);
+    });
+    const { onMessage } = executeBackgroundJs();
+
+    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    onMessage({ action: 'cancelOperation' }, popupPage, jest.fn());
+    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(0);
+    answerFirst(false);
+    await jest.runAllTimersAsync();
+
+    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([46]);
   });
 
   test('does not dispatch capture after a cancelled tabs get callback returns', async () => {
@@ -1975,7 +2194,7 @@ describe('Background refresh worker', () => {
     }));
   });
 
-  test('reloads a tab without media capture when the page does not answer in three seconds', async () => {
+  test('skips a tab that does not answer in three seconds unless refreshed on its own', async () => {
     let lateCaptureCallback;
     chrome.tabs.query.mockImplementation((query, callback) => callback([
       { id: 133, title: 'Hung', url: 'https://example.com/hung', discarded: false },
@@ -1993,15 +2212,53 @@ describe('Background refresh worker', () => {
     onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
     await jest.advanceTimersByTimeAsync(2999);
     expect(chrome.tabs.reload).not.toHaveBeenCalled();
+    expect(sent('tabSkipped')).toHaveLength(0);
     await jest.advanceTimersByTimeAsync(1);
-    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([133]);
+    expect(chrome.tabs.reload).not.toHaveBeenCalled();
+    expect(sent('tabSkipped')).toEqual([{ action: 'tabSkipped', tabId: 133 }]);
 
     lateCaptureCallback([{ result: { success: true, count: 1, staleBytes: 5 } }]);
     await jest.runAllTimersAsync();
 
-    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([133, 134]);
+    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual([134]);
     const completion = sent('refreshComplete')[0];
-    expect(completion.details).toEqual(expect.objectContaining({ failedCount: 0, staleBytes: 0 }));
+    expect(completion.details).toMatchObject({
+      successfulTabs: 1, skippedCount: 1, unsavedCount: 0, failedCount: 0, staleBytes: 0
+    });
+
+    onMessage({ action: 'startRefresh', tabId: 133 }, popupPage, jest.fn());
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(chrome.tabs.reload).toHaveBeenCalledWith(133, { bypassCache: true }, expect.any(Function));
+  });
+
+  test.each([
+    ['ran but gave no answer', [], [{ result: null }], undefined],
+    ['came back empty', [], [], undefined],
+    ['could not run on the page', [143], undefined, { message: 'Frame with ID 0 is showing error page' }]
+  ])('when the text check %s, a run over every tab reloads %j', async (_case, reloaded, results, error) => {
+    chrome.tabs.query.mockImplementation((query, callback) => callback([
+      { id: 143, title: 'Page', url: 'https://example.com/page', discarded: false }
+    ]));
+    chrome.scripting.executeScript.mockImplementation((details, callback) => {
+      setRuntimeLastError(error);
+      callback(results);
+      setRuntimeLastError(undefined);
+    });
+    chrome.tabs.reload.mockImplementation((tabId, options, callback) => {
+      setRuntimeLastError(undefined);
+      callback();
+    });
+    const { onMessage } = executeBackgroundJs();
+
+    onMessage({ action: 'startRefresh' }, popupPage, jest.fn());
+    await jest.runAllTimersAsync();
+    expect(chrome.tabs.reload.mock.calls.map(([tabId]) => tabId)).toEqual(reloaded);
+    expect(sent('refreshComplete')[0].details).toMatchObject({ skippedCount: 1 - reloaded.length, unsavedCount: 0 });
+
+    chrome.tabs.reload.mockClear();
+    onMessage({ action: 'startRefresh', tabId: 143 }, popupPage, jest.fn());
+    await jest.runAllTimersAsync();
+    expect(chrome.tabs.reload).toHaveBeenCalledTimes(1);
   });
 
   test('records a tab whose reload never answers as timed out and moves on', async () => {

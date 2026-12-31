@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **243 tests across 6 suites**
+- Jest unit/integration/contract suite: **284 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -53,6 +53,7 @@ npm run e2e:reliability:large
   fallback, loading-wait, retry, and timeout paths
 - Proves a stalled reload times out without issuing a standard cached fallback
 - Cancels active operations
+- Stops when Chrome reports no network before a reload or retry, preserving only the counts and bytes reached so far
 - Finalizes cancellation immediately and prevents stale callbacks and retries from mutating a replacement refresh
 - Records a run whose worker stopped as interrupted in history instead of resuming it, records an already-cancelled one as cancelled, and reports the interruption to the popup once
 - Holds a status or start request that wakes the worker until a stopped run is recorded, so the stopped run is never served as live or left out of history, and marks its completion message as interrupted
@@ -76,10 +77,17 @@ npm run e2e:reliability:large
 - Refreshes only the requested tab when `startRefresh` carries a `tabId`, through the same lock, history and statistics path
 - Reloads the tab under the popup last when `startRefresh` carries an `activeTabId`
 - Shows the run's result on the toolbar badge for four seconds (a tick, or a mark after any failure) and clears it after a cancel
-- Reloads a tab without media capture when the page does not answer within three seconds, and ignores the late answer
+- In a run over every tab, skips a tab whose text check does not answer within three seconds or breaks off, and ignores a late answer; a single-tab run reloads it
+- Reloads a page Chrome does not let the text check run on, such as an error page
+- Keeps a late permission answer from a cancelled run out of the next run
+- Restores media when a run is cancelled after Chrome accepted the reload but before it answered
 - Records a tab whose reload never answers as timed out and moves on
 - Leaves a tab with unsaved text alone in a run over every tab, but not in a single-tab run
-- Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime or viewed it in the last 24 hours, and holds the next batch while 12 woken tabs are still loading
+- Checks nested open shadow roots for drafts, uses each root's focused field, and finds the search form around a root or on its host
+- Is not misled by forms and fields named after the members the check reads
+- Counts a half-typed number that Chrome reads as empty, and ignores an XML document's own `input` elements
+- Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime, or it finished loading and was viewed in the last 24 hours, and holds the next batch while 12 woken tabs are still loading
+- Frees a waking tab's place once when it closes and removes its listeners
 - Retries only the tabs listed in `tabIds`, and keeps the failed tab ids in session storage, not in history
 - Stores only tab ids in the run state it writes after every tab
 - Records a stopped run as cancelled when a cancel from a popup of its window kind arrives while the worker wakes
@@ -118,13 +126,16 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 - Moves keyboard focus between Refresh and Cancel as runs start and end, onto Refresh after a start failure, and between the list and its sub views
 - Renders sanitized local history with relative times, single-tab and interrupted labels
 - Renders the measured totals as estimates; Reset statistics offers Undo for six seconds and Undo keeps bytes measured since
+- Restores the remaining Undo time on reopen and removes expired offers
+- Accepts an Undo clicked while its deadline is being extended, and never counts the totals twice when a storage write fails
+- Exercises reset and Undo against a run finishing in the worker, with its statistics read delayed
 - Offers "Refresh only this tab" by site name, disables it with a reason on browser pages, keeps it on the Web Store, runs the single-tab path, and names the site when a single-tab run stops
 - Offers to retry the last run's failed tabs that are still open, from session storage only, so never after a browser restart
 - Says when tabs with unsaved text were left alone, also after a run with a failure
 - Ignores a run's messages until it knows its own window kind
 - Leaves the permission question once access is granted from Settings, and does not show page reading as off before Chrome answers
 - Keeps a zero-byte run measured since a reset when Undo restores the statistics
-- Writes the result and run counts without a wrong plural, and gives a skip reason that covers closed tabs
+- Writes the result and run counts without a wrong plural, and gives a skip reason that covers closed tabs and an unfinished text check
 - Shrinks the tab dots past 280 tabs so a 500-tab run shows every dot
 - Keeps `aria-valuenow` below 100 while a tab is in flight, and leaves unchanged count text in place
 - Shows the neutral badge for a run over every tab that reloaded none
@@ -146,6 +157,9 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 
 - Restores paused and playing media state
 - Waits for media metadata before restoring timestamps
+- Rechecks the source or YouTube video ID when metadata arrives
+- Accepts a fresh blob URL for a saved blob source only if the player was initially empty
+- Lets a matching player added before or after the rejection use state rejected when metadata arrived, only during the observation time and without touching other players
 - Handles dynamically inserted media
 - Avoids telemetry and browsing-data messages
 - Recovers from corrupted session state
@@ -197,8 +211,9 @@ active tab. Together the harnesses verify:
 6. "Refresh All Tabs" in the toolbar popup reloads the tab under the popup last and shows a
    tick on the toolbar badge. Chrome closes the popup when that tab reloads.
 7. A tab with typed, unsent text is left alone and counted as skipped, also when the page has
-   since hidden the field or copies the text into the default value, as React does. A tab whose
-   hidden field and search box the page filled in itself reloads, and so does one with a focused
+   since hidden the field, copies the text into the default value, as React does, or holds a
+   half-typed number. A tab whose hidden field and search boxes, one of them in a shadow root,
+   the page filled in itself reloads, and so does one with a focused
    field the page filled in. A recently viewed sleeping tab reloads and stays awake.
 8. The settings view accurately states that telemetry is disabled.
 9. Refresh history renders safely.

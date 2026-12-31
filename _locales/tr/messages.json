@@ -424,8 +424,8 @@
     "description": "Line under the completion title."
   },
   "doneSubSkipped": {
-    "message": "Tarayıcı sayfaları ve yenileme sırasında kapanan sekmeler atlandı.",
-    "description": "Line under the completion title when tabs were skipped because they were browser pages or closed during the reload."
+    "message": "Atlanan sekmeler tarayıcı sayfasıydı, kapandı ya da yazılı metin için denetlenemedi.",
+    "description": "Line under the completion title when tabs were skipped because they were browser pages, closed during the reload, or gave no answer to the typed-text check."
   },
   "doneSubUnsaved": {
     "message": "Kaydedilmemiş yazı olan sekmelere dokunulmadı.",
