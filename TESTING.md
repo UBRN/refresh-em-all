@@ -2,7 +2,7 @@
 
 ## Current status
 
-- Jest unit/integration/contract suite: **276 tests across 6 suites**
+- Jest unit/integration/contract suite: **283 tests across 6 suites**
 - Fast browser suite: **10 scenarios** (the first-run question, the denied-access path, 7 essential scenarios, and the 8-tab smoke profile)
 - Full reliability profile: **50 tabs across 2 windows, including paused and playing media**
 
@@ -83,7 +83,8 @@ npm run e2e:reliability:large
 - Restores media when a run is cancelled after Chrome accepted the reload but before it answered
 - Records a tab whose reload never answers as timed out and moves on
 - Leaves a tab with unsaved text alone in a run over every tab, but not in a single-tab run
-- Checks nested open shadow roots for drafts, uses each root's focused field, and finds the search form around a root
+- Checks nested open shadow roots for drafts, uses each root's focused field, and finds the search form around a root or on its host
+- Is not misled by forms and fields named after the members the check reads
 - Counts a half-typed number that Chrome reads as empty, and ignores an XML document's own `input` elements
 - Puts a reloaded sleeping tab back to sleep once it loads or after the tab time limit, unless the user opened it in the meantime, or it finished loading and was viewed in the last 24 hours, and holds the next batch while 12 woken tabs are still loading
 - Frees a waking tab's place once when it closes and removes its listeners
@@ -158,7 +159,7 @@ The popup tests load the shipped `popup.html` into jsdom, so a renamed id fails 
 - Waits for media metadata before restoring timestamps
 - Rechecks the source or YouTube video ID when metadata arrives
 - Accepts a fresh blob URL for a saved blob source only if the player was initially empty
-- Lets a matching player added before or after the rejection use state rejected when metadata arrived
+- Lets a matching player added before or after the rejection use state rejected when metadata arrived, only during the observation time and without touching other players
 - Handles dynamically inserted media
 - Avoids telemetry and browsing-data messages
 - Recovers from corrupted session state

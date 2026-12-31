@@ -27,6 +27,7 @@
     // Reserve each state until its player leaves the page or fails the source recheck.
     const stateOwners = new Map();
     let youTubePlayerRestored = false;
+    let observing = true;
     const isYouTube = /(^|\.)youtube\.com$/.test(window.location.hostname);
 
     function restoreProperty(media, property, value) {
@@ -64,8 +65,9 @@
             if (!sourceMatches(media, savedState, initiallyEmpty)) {
                 if (stateOwners.get(key) === media) {
                     stateOwners.delete(key);
-                    // The matching player may already be on the page.
-                    restoreMedia();
+                    // The matching player may already be on the page. Later than the
+                    // observer looks, the user may be playing it.
+                    if (observing) restoreMedia(key);
                 }
                 return;
             }
@@ -106,10 +108,11 @@
         return mediaStates.youtube_player_state?.videoId === currentVideoId;
     }
 
-    function restoreMedia() {
+    function restoreMedia(onlyKey) {
         for (const kind of ['video', 'audio']) {
             document.querySelectorAll(kind).forEach((media, index) => {
                 const key = `${kind}_${index}`;
+                if (onlyKey && key !== onlyKey) return;
                 const savedState = mediaStates[key];
                 if (!savedState || restoredElements.has(media) || stateOwners.get(key)?.isConnected) return;
 
@@ -158,5 +161,8 @@
     });
 
     observer.observe(document.documentElement, { childList: true, subtree: true });
-    setTimeout(() => observer.disconnect(), 10000);
+    setTimeout(() => {
+        observing = false;
+        observer.disconnect();
+    }, 10000);
 })();

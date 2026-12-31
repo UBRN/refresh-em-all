@@ -303,6 +303,52 @@ describe('Background refresh worker', () => {
     }
   });
 
+  test('a draft beside a search form named host counts', async () => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = '<form name="host" role="search"><input></form><input id="draft">';
+    document.querySelector('#draft').value = 'typed';
+    // Browsers expose a named form on the page's document; jsdom does not.
+    document.host = document.querySelector('form');
+    try {
+      expect(capture().unsavedText).toBe(true);
+    } finally {
+      delete document.host;
+      document.body.innerHTML = '';
+    }
+  });
+
+  test('the capture answers when fields are named after the element members it reads', async () => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = '<div role="search"><form><input id="q"><button name="matches"></button><button name="shadowRoot"></button></form></div>';
+    document.querySelector('#q').value = 'query';
+    // Chrome returns a form's fields by name ahead of its own members; jsdom does not.
+    for (const button of document.querySelectorAll('button')) {
+      Object.defineProperty(document.querySelector('form'), button.name, { value: button });
+    }
+    try {
+      expect(capture()?.unsavedText).toBe(false);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  test.each([
+    ['its only field', false, '', '<input>'],
+    ['a field beside one outside the root', true, '<input>', '<input>'],
+    ['a field beside a marked search box', true, '<input>', '<input><input type="search">']
+  ])('in the shadow root of a host that is itself the search form, typed text in %s counts: %s', async (_case, expected, light, shadow) => {
+    const capture = await injectedCapture();
+    document.body.innerHTML = `<div role="search">${light}</div>`;
+    const root = document.querySelector('div').attachShadow({ mode: 'open' });
+    root.innerHTML = shadow;
+    root.querySelector('input').value = 'typed';
+    try {
+      expect(capture().unsavedText).toBe(expected);
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
   test('a half-typed number, which Chrome reads as empty, counts', async () => {
     const capture = await injectedCapture();
     document.body.innerHTML = '<input type="number">';

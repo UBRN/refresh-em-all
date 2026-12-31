@@ -1002,9 +1002,16 @@ function preserveMediaState() {
             && textTypes.includes(field.type) && !field.disabled;
         // A selector cannot cross a shadow boundary, so open roots are walked in turn.
         const elementsIn = root => [...root.querySelectorAll('*')].flatMap(element =>
-            element.shadowRoot ? [element, ...elementsIn(element.shadowRoot)] : element);
-        const closestSearchForm = field => field.closest('[role="search"], search')
-            ?? (field.getRootNode().host && closestSearchForm(field.getRootNode().host));
+            [element, ...elementsInShadowOf(element)]);
+        // A form returns a field named shadowRoot or matches ahead of its own member, and a
+        // document can return a form named host, so only a real shadow root is followed.
+        const elementsInShadowOf = element =>
+            element.shadowRoot instanceof ShadowRoot ? elementsIn(element.shadowRoot) : [];
+        const closestSearchForm = field => {
+            const root = field.getRootNode();
+            return field.closest('[role="search"], search')
+                ?? (root instanceof ShadowRoot ? closestSearchForm(root.host) : null);
+        };
         // Pages write the current query or folder into their search box, as Gmail and
         // YouTube do. It is either marked as one or the only text field of a search
         // form, of plain text type; in a form with several, all of them count.
@@ -1012,8 +1019,8 @@ function preserveMediaState() {
             if (field.getAttribute('role') === 'searchbox') return true;
             const form = field.type === 'text' && closestSearchForm(field);
             if (!form) return false;
-            const elements = elementsIn(form);
-            return !elements.some(element => element.matches('[type="search"], [role="searchbox"]'))
+            const elements = [...elementsIn(form), ...elementsInShadowOf(form)];
+            return !elements.some(element => Element.prototype.matches.call(element, '[type="search"], [role="searchbox"]'))
                 && elements.filter(isTextField).length === 1;
         };
         // Pages also keep their own state in hidden inputs. Chrome tells those from

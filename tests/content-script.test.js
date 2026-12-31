@@ -184,6 +184,31 @@ describe('Content-script media restoration', () => {
     expect(first.play).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['inside the observation time', 0, 37],
+    ['after it', 10000, 0]
+  ])('a rejection %s offers only its own state again', (_case, delay, matchingTime) => {
+    document.body.innerHTML = '<audio></audio>';
+    const rejected = stubMedia(document.querySelector('audio'), 0);
+    executeContentScript(JSON.stringify({
+      audio_0: { src: 'https://example.com/track.mp3', currentTime: 37, paused: false },
+      video_0: { src: 'https://example.com/video.mp4', currentTime: 50, paused: false }
+    }));
+    jest.advanceTimersByTime(delay);
+
+    // Neither player was scanned: the page added both without a report from the observer.
+    const matching = stubMedia(document.createElement('audio'));
+    matching.src = 'https://example.com/track.mp3';
+    const video = stubMedia(document.createElement('video'));
+    video.src = 'https://example.com/video.mp4';
+    document.body.prepend(matching, video);
+    rejected.src = 'https://example.com/other.mp3';
+    rejected.dispatchEvent(new Event('loadedmetadata'));
+
+    expect(matching.currentTime).toBe(matchingTime);
+    expect(video.currentTime).toBe(0);
+  });
+
   test('rechecks the YouTube video id at loadedmetadata', () => {
     const { video, pageWindow } = youTubePage('AAA');
     stubMedia(video, 0);
