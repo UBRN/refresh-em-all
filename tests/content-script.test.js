@@ -164,6 +164,26 @@ describe('Content-script media restoration', () => {
     expect(matching.play).toHaveBeenCalledTimes(1);
   });
 
+  test('a matching player added before the first one is rejected gets the state', () => {
+    const addMedia = captureObserver();
+    document.body.innerHTML = '<video></video>';
+    const first = stubMedia(document.querySelector('video'), 0);
+    const saved = { src: 'https://example.com/video.mp4', currentTime: 37, paused: false };
+    executeContentScript(JSON.stringify({ video_0: saved }));
+
+    const matching = stubMedia(document.createElement('video'));
+    matching.src = saved.src;
+    document.body.prepend(matching);
+    addMedia(matching);
+    expect(matching.currentTime).toBe(0);
+
+    first.src = 'https://example.com/other.mp4';
+    first.dispatchEvent(new Event('loadedmetadata'));
+    expect(matching.currentTime).toBe(37);
+    expect(matching.play).toHaveBeenCalledTimes(1);
+    expect(first.play).not.toHaveBeenCalled();
+  });
+
   test('rechecks the YouTube video id at loadedmetadata', () => {
     const { video, pageWindow } = youTubePage('AAA');
     stubMedia(video, 0);

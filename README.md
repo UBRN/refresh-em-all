@@ -10,8 +10,11 @@
 
 Refresh Em All reloads the tabs it can across every browser window. For each
 reload, it tells Chrome to fetch fresh files instead of reusing copies Chrome
-saved earlier. It does not delete those copies or change cookies, site storage,
-service workers, or other site data.
+saved earlier. It does not delete those copies or change cookies, service
+workers, or other data a site has stored. If you allow page access, it briefly
+adds the playback state of videos and audio to the page's own `sessionStorage`
+and removes it when it restores them after the reload. A tab that ends up not
+being reloaded can keep that entry until you close it.
 
 With one click, you can:
 
@@ -78,7 +81,11 @@ only if you choose to allow access.
 With permission to read pages, the extension tries to preserve video and audio
 playback and measures files served from copies Chrome saved earlier. When you
 refresh all tabs, it skips pages with unsent text and pages that don't answer
-the text check within three seconds. **Refresh only this tab** still reloads them.
+the text check within three seconds or can't complete it. **Refresh only this
+tab** still reloads them. The check covers text fields in the page itself and in
+open shadow roots. It does not see text typed inside an iframe, a closed shadow
+root, or a rich text editor, so a reload can lose that text. Pages that Chrome
+does not let extensions read reload without a check.
 
 If you say no, tabs reload without a text check. You can grant the permission
 later in **Settings**.

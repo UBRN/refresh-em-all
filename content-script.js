@@ -62,7 +62,11 @@
         const applyState = () => {
             // The page may have picked another source while metadata was loading.
             if (!sourceMatches(media, savedState, initiallyEmpty)) {
-                if (stateOwners.get(key) === media) stateOwners.delete(key);
+                if (stateOwners.get(key) === media) {
+                    stateOwners.delete(key);
+                    // The matching player may already be on the page.
+                    restoreMedia();
+                }
                 return;
             }
             const currentTime = Number(savedState.currentTime);

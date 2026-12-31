@@ -410,10 +410,11 @@ async function initializeAndStartRefresh(tabs, sendResponse, generation, incogni
         return;
     }
 
+    let siteAccess = false;
     try {
-        hasSiteAccess = await chrome.permissions.contains({ origins: ['<all_urls>'] }) === true;
+        siteAccess = await chrome.permissions.contains({ origins: ['<all_urls>'] }) === true;
     } catch (error) {
-        hasSiteAccess = false;
+        // Without an answer the run goes on as if access was not given.
     }
 
     // The permission lookup is another await boundary the run can be replaced across.
@@ -421,6 +422,7 @@ async function initializeAndStartRefresh(tabs, sendResponse, generation, incogni
         sendResponse({ success: false });
         return;
     }
+    hasSiteAccess = siteAccess;
 
     tabStatuses = Object.fromEntries(tabsToRefresh.map(tab => [tab.id, 'pending']));
     persistOperationState();
@@ -847,6 +849,7 @@ function preserveStateAndRefreshTab(tab, retryCount, resolve, attempt) {
             return;
         }
 
+        // Chrome refuses to run the check on some pages, such as its error pages.
         const error = chrome.runtime.lastError;
         if (error) {
             reloadTab(tab, retryCount, resolve, attempt);
@@ -854,16 +857,18 @@ function preserveStateAndRefreshTab(tab, retryCount, resolve, attempt) {
         }
 
         // A reload would lose text the user typed. A run over every tab leaves that
-        // tab alone; reloading only this tab is the user's explicit choice.
-        if (injectionResults?.[0]?.result?.unsavedText === true && !singleTabRun) {
-            resolve('unsaved');
+        // tab alone, also when the check broke off without an answer; reloading only
+        // this tab is the user's explicit choice.
+        const result = injectionResults?.[0]?.result;
+        if (!singleTabRun && (!result || result.unsavedText === true)) {
+            resolve(result ? 'unsaved' : 'skipped');
             return;
         }
 
         // A retry captures the same unchanged page again, so the tab's bytes count once.
-        const measuredStaleBytes = injectionResults?.[0]?.result?.staleBytes;
+        const measuredStaleBytes = result?.staleBytes;
         if (Number.isFinite(measuredStaleBytes)) attempt.staleBytes = measuredStaleBytes;
-        const capturedCount = injectionResults?.[0]?.result?.count;
+        const capturedCount = result?.count;
         // Unexpected or absent results restore rather than silently dropping captured state.
         reloadTab(tab, retryCount, resolve, attempt, { restoreMedia: capturedCount !== 0 });
     });
@@ -894,7 +899,8 @@ function reloadTab(tab, retryCount, resolve, attempt, { sleeping, restoreMedia }
             }
         } else {
             // Schedule only after dispatch so a previous navigation cannot consume the state.
-            if (restoreMedia && !isStaleAttempt(attempt)) scheduleMediaRestore(tab.id);
+            // The page reloads even if the run was cancelled in the meantime.
+            if (restoreMedia) scheduleMediaRestore(tab.id);
             if (sleeping) discardWhenLoaded(tab.id);
             resolve(true);
         }
@@ -958,33 +964,30 @@ function mergeCacheStats(previous, current) {
 }
 
 async function updateStatsUndo(message, requestedAt) {
-    const { statsUndo } = await chrome.storage.session.get(['statsUndo']);
-    const sameOffer = statsUndo && statsUndo.expiresAt === message.expiresAt;
+    // The offer sits beside cacheStats so one write changes both. With two writes, a
+    // failure between them would let Undo add the same totals twice.
+    const { statsUndo, cacheStats } = await chrome.storage.local.get(['statsUndo', 'cacheStats']);
     const active = statsUndo && requestedAt < statsUndo.expiresAt;
 
     if (message.action === 'resetStats' && !active) {
-        const { cacheStats } = await chrome.storage.local.get(['cacheStats']);
-        const previous = cacheStats ? mergeCacheStats(null, cacheStats) : null;
+        const previous = mergeCacheStats(null, cacheStats);
         const expiresAt = Date.now() + STATS_UNDO_MS;
-        await chrome.storage.session.set({ statsUndo: { previous, expiresAt } });
-        await chrome.storage.local.remove(['cacheStats']);
+        await chrome.storage.local.set({ cacheStats: null, statsUndo: { previous, expiresAt } });
         return { expiresAt };
     }
-    if (message.action === 'extendStatsUndo' && sameOffer) {
+    if (message.action === 'extendStatsUndo' && statsUndo?.expiresAt === message.expiresAt) {
         const expiresAt = Date.now() + STATS_UNDO_MS;
-        await chrome.storage.session.set({ statsUndo: { ...statsUndo, expiresAt } });
+        await chrome.storage.local.set({ statsUndo: { ...statsUndo, expiresAt } });
         return { expiresAt };
     }
-    if (active && sameOffer && message.action === 'undoStatsReset') {
-        if (statsUndo.previous) {
-            const { cacheStats } = await chrome.storage.local.get(['cacheStats']);
-            await chrome.storage.local.set({ cacheStats: mergeCacheStats(statsUndo.previous, cacheStats) });
-        }
-    } else if (active) {
-        return { expiresAt: statsUndo.expiresAt };
+    // An extension may have moved the deadline after the popup sent this click.
+    if (active && message.action === 'undoStatsReset') {
+        await chrome.storage.local.set({ cacheStats: mergeCacheStats(statsUndo.previous, cacheStats), statsUndo: null });
+        return { expiresAt: 0 };
     }
+    if (active) return { expiresAt: statsUndo.expiresAt };
     // Also discard an expired offer on the next open if the popup closed early.
-    if (statsUndo) await chrome.storage.session.remove(['statsUndo']);
+    if (statsUndo) await chrome.storage.local.remove(['statsUndo']);
     return { expiresAt: 0 };
 }
 
@@ -995,16 +998,23 @@ function preserveMediaState() {
         // also counts; contenteditable editors and iframes are not checked. field.type
         // reads an unknown type attribute as text.
         const textTypes = ['textarea', 'text', 'email', 'url', 'tel', 'number', 'password'];
-        const isTextField = field => textTypes.includes(field.type) && !field.disabled;
+        const isTextField = field => ['textarea', 'input'].includes(field.localName)
+            && textTypes.includes(field.type) && !field.disabled;
+        // A selector cannot cross a shadow boundary, so open roots are walked in turn.
+        const elementsIn = root => [...root.querySelectorAll('*')].flatMap(element =>
+            element.shadowRoot ? [element, ...elementsIn(element.shadowRoot)] : element);
+        const closestSearchForm = field => field.closest('[role="search"], search')
+            ?? (field.getRootNode().host && closestSearchForm(field.getRootNode().host));
         // Pages write the current query or folder into their search box, as Gmail and
         // YouTube do. It is either marked as one or the only text field of a search
         // form, of plain text type; in a form with several, all of them count.
         const isSearchBox = field => {
             if (field.getAttribute('role') === 'searchbox') return true;
-            const form = field.closest('[role="search"], search');
-            return Boolean(form) && field.type === 'text'
-                && !form.querySelector('[type="search"], [role="searchbox"]')
-                && [...form.querySelectorAll('input, textarea')].filter(isTextField).length === 1;
+            const form = field.type === 'text' && closestSearchForm(field);
+            if (!form) return false;
+            const elements = elementsIn(form);
+            return !elements.some(element => element.matches('[type="search"], [role="searchbox"]'))
+                && elements.filter(isTextField).length === 1;
         };
         // Pages also keep their own state in hidden inputs. Chrome tells those from
         // inputs the user edited, except before version 119 and in inputs it does not
@@ -1028,22 +1038,16 @@ function preserveMediaState() {
         // value it loads, so both sides compare without them.
         const clean = text => text.replace(/[\r\n]/g, '').trim();
         const hasDraft = field => {
+            if (!isTextField(field)) return false;
+            // Chrome reads a half-typed number such as 12e as empty.
+            if (field.validity.badInput) return true;
             const value = clean(field.value);
-            return isTextField(field)
-                && value !== ''
+            return value !== ''
                 && (value !== clean(field.defaultValue) || isMirroredEdit(field))
                 && !isSearchBox(field)
                 && !isPageState(field);
         };
-        // A selector cannot cross a shadow boundary. Check each open root in turn.
-        const hasUnsavedText = root => {
-            if ([...root.querySelectorAll('textarea, input')].some(hasDraft)) return true;
-            for (const element of root.querySelectorAll('*')) {
-                if (element.shadowRoot && hasUnsavedText(element.shadowRoot)) return true;
-            }
-            return false;
-        };
-        const unsavedText = hasUnsavedText(document);
+        const unsavedText = elementsIn(document).some(hasDraft);
 
         let staleBytes = 0;
         for (const entry of performance.getEntriesByType('resource')) {

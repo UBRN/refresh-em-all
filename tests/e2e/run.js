@@ -209,6 +209,7 @@ const TEST_CASES = [
       const draft = harness.attachPage(await harness.browser.newPage(), 'unsaved-draft');
       const wizard = harness.attachPage(await harness.browser.newPage(), 'unsaved-hidden-step');
       const mirrored = harness.attachPage(await harness.browser.newPage(), 'unsaved-mirrored-value');
+      const amount = harness.attachPage(await harness.browser.newPage(), 'unsaved-number');
       const mailbox = harness.attachPage(await harness.browser.newPage(), 'script-filled-fields');
       const prefilled = harness.attachPage(await harness.browser.newPage(), 'prefilled-mirrored-value');
       const sleeper = harness.attachPage(await harness.browser.newPage(), 'sleeping-tab');
@@ -219,6 +220,7 @@ const TEST_CASES = [
           draft.goto(`${harness.baseUrl}/a`),
           wizard.goto(`${harness.baseUrl}/wizard`),
           mirrored.goto(`${harness.baseUrl}/mirrored`),
+          amount.goto(`${harness.baseUrl}/amount`),
           mailbox.goto(`${harness.baseUrl}/mailbox`),
           prefilled.goto(`${harness.baseUrl}/prefilled`),
           sleeper.goto(`${harness.baseUrl}/b`)
@@ -237,6 +239,9 @@ const TEST_CASES = [
           field.addEventListener('input', () => { field.defaultValue = field.value; });
         })));
         await mirrored.type('#comment', 'half typed');
+        // Chrome reports an unfinished number as an empty value.
+        await amount.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<input id="amount" type="number">'));
+        await amount.type('#amount', '12e');
         // The same field, filled by the page and only focused, holds nothing to lose.
         await prefilled.evaluate(() => {
           const field = document.querySelector('#comment');
@@ -251,6 +256,10 @@ const TEST_CASES = [
           document.querySelector('#hist').value = 'inbox';
           document.querySelector('#state').value = 'inbox';
           document.querySelector('#q').value = 'in:sent';
+          document.body.insertAdjacentHTML('beforeend', '<form role="search"><div id="host"></div></form>');
+          const root = document.querySelector('#host').attachShadow({ mode: 'open' });
+          root.innerHTML = '<input>';
+          root.querySelector('input').value = 'in:sent';
         });
         await popup.goto(`chrome-extension://${harness.extensionId}/popup.html`);
         const sleeperId = await popup.evaluate(async url => {
@@ -267,8 +276,8 @@ const TEST_CASES = [
         await clickRefreshAll(popup);
         await popup.waitForFunction(() => document.body.dataset.state === 'done', { timeout: 15000 });
         const details = await popup.evaluate(() => window.runDetails);
-        // The draft, the wizard and the mirrored field are left alone; the other three reload.
-        if (details.unsavedCount !== 3 || details.successfulTabs !== 3) {
+        // The draft, the wizard, the mirrored field and the number are left alone; the other three reload.
+        if (details.unsavedCount !== 4 || details.successfulTabs !== 3) {
           throw new Error(`Unexpected run: ${JSON.stringify(details)}`);
         }
         const doneSub = await popup.$eval('#doneSub', element => element.textContent);
@@ -283,6 +292,8 @@ const TEST_CASES = [
 
         const [mirroredLoads, comment] = await mirrored.evaluate(() => [Number(sessionStorage.refreshAuditLoads), document.querySelector('#comment')?.value]);
         if (mirroredLoads !== 1 || comment !== 'half typed') throw new Error(`The tab with a mirrored value reloaded: ${mirroredLoads} loads, text "${comment}"`);
+        const amountLoads = await amount.evaluate(() => Number(sessionStorage.refreshAuditLoads));
+        if (amountLoads !== 1) throw new Error(`The tab with a half-typed number reloaded: ${amountLoads} loads`);
         await mailbox.waitForFunction(() => Number(sessionStorage.refreshAuditLoads) === 2, { timeout: 5000 });
         await prefilled.waitForFunction(() => Number(sessionStorage.refreshAuditLoads) === 2, { timeout: 5000 });
 
@@ -299,7 +310,7 @@ const TEST_CASES = [
         await captureEssentialFailure(harness, testName, error, popup, [draft]);
         throw error;
       } finally {
-        await Promise.all([draft, wizard, mirrored, mailbox, prefilled, sleeper, popup].map(page => page.close()).map(closing => closing.catch(() => {})));
+        await Promise.all([draft, wizard, mirrored, amount, mailbox, prefilled, sleeper, popup].map(page => page.close()).map(closing => closing.catch(() => {})));
       }
     }
   },

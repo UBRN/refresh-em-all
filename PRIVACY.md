@@ -9,7 +9,8 @@ described below.
 
 Each requested tab reload bypasses local cache for that reload. This does not
 delete cached browsing data or modify cookies, Cache Storage, service workers,
-or other site data.
+or other site data. The one addition is the temporary media entry in the page's
+`sessionStorage`, described below.
 
 All-sites host access is optional and requested at runtime. Refreshing works
 without it. Preserving media playback state and measuring cached-resource byte
@@ -39,7 +40,8 @@ current video identifier. The extension does not read arbitrary page text for
 this feature.
 
 The same check asks the page whether a text area or text-like input field holds
-typed text, including inside web components with open shadow roots. This helps
+typed text, including inside web components with open shadow roots. It does not
+look inside iframes, closed shadow roots, or rich text editors. This helps
 avoid losing drafts on reload. It compares the field with the value
 the page loaded with and asks Chrome whether you edited it. A page's search box
 does not count. The check runs inside the page and returns only yes or no; the
@@ -78,12 +80,7 @@ Refresh Em All uses the following browser-managed storage:
   last run could not reload, so the popup can offer to retry them. Tab ids are
   numbers Chrome assigns for the browser session; the list holds no URLs or
   titles and is replaced by every run that is not incognito.
-- After a statistics reset, `chrome.storage.session` holds the previous byte
-  totals and an expiry time under `statsUndo`. This lets you reopen the popup
-  and undo the reset within six seconds. Hover or keyboard focus can extend
-  the offer. The extension removes the copy on Undo or when the popup checks
-  the deadline and finds it has passed, including on the next open.
-  `chrome.storage.session` is memory-backed, is never synced, is not readable by
+- `chrome.storage.session` is memory-backed, is never synced, is not readable by
   web pages, and Chrome discards it when the browser session ends.
 - `chrome.storage.local` holds at most ten refresh-history summaries under
   `refreshHistory`. Each summary contains a timestamp, tab totals, successful,
@@ -94,6 +91,12 @@ Refresh Em All uses the following browser-managed storage:
   only: the most recent operation, an all-time total, and at most 31 daily
   totals keyed by local date. It contains no URLs, hostnames, per-site, or
   per-tab data. The reset control in the popup clears it.
+- After a statistics reset, `chrome.storage.local` holds the previous byte
+  totals and an expiry time under `statsUndo`. This lets you reopen the popup
+  and undo the reset within six seconds. Hover or keyboard focus can extend
+  the offer. The extension removes the copy on Undo or when the popup checks
+  the deadline and finds it has passed. If you close the popup before that, the
+  copy stays on this device until the next time you open the popup.
 - `chrome.storage.local` holds the Boolean `mediaAccessAsked` flag so the popup
   remembers whether the user answered the optional site access question.
   The popup asks on the first use of "Refresh All Tabs" without site access.

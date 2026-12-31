@@ -424,8 +424,8 @@
     "description": "Line under the completion title."
   },
   "doneSubSkipped": {
-    "message": "Browser pages and tabs closed during the reload were skipped.",
-    "description": "Line under the completion title when tabs were skipped because they were browser pages or closed during the reload."
+    "message": "Skipped tabs were browser pages, were closed, or could not be checked for typed text.",
+    "description": "Line under the completion title when tabs were skipped because they were browser pages, closed during the reload, or gave no answer to the typed-text check."
   },
   "doneSubUnsaved": {
     "message": "Tabs with unsaved text were left as they were.",
